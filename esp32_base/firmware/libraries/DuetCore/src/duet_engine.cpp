@@ -130,6 +130,19 @@ void Engine::on_config(const Frame& f) {
   send(T_CONFIG_ACK, f.seq, ack, CONFIG_ACK_LEN);
 }
 
+bool Engine::configure_local(uint8_t plugin, uint8_t tonic, uint8_t M) {
+  Harmonizer* h = harmonizer(plugin);
+  if (!h) return false;
+  meta_.tonic = tonic;
+  meta_.M = M;
+  meta_.K = 0;
+  meta_.pos = pos_;
+  meta_.n_pos = 0;
+  h_ = h;
+  h_->start(meta_);
+  return true;
+}
+
 static_assert(MAX_DEVICE_PAYLOAD >= 480 && MAX_DEVICE_PAYLOAD >= MIC_HOP_LEN && MAX_DEVICE_PAYLOAD >= MAX_TEXT &&
                   MAX_DEVICE_PAYLOAD >= LIVE_STATE_LEN,
               "Engine::send must fit every frame a device sends");

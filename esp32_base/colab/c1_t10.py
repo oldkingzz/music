@@ -1,0 +1,1 @@
+import subprocess, os; print(subprocess.run('tail -c 200 /content/duet/logs/c1_musicgen_makemi.log',shell=True,capture_output=True).stdout.decode('utf-8','replace')); print(os.listdir('/content/drive/MyDrive/duet_colab_run/input_song'))

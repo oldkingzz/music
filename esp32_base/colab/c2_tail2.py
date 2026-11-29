@@ -1,0 +1,2 @@
+import subprocess
+r = subprocess.run('grep -c "shape mismatch" /content/duet/logs/selftest.log; grep -o "Skipping loading some keys due to shape mismatch[^}]*}" /content/duet/logs/selftest.log | head -3; ls /content/duet/longtest.json && cat /content/duet/longtest.json; tail -c 1500 /content/duet/logs/longtest.log | grep -v "it/s]"', shell=True, capture_output=True, text=True); print(r.stdout[-6000:], r.stderr[-500:])

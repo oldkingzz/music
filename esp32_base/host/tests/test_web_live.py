@@ -1,5 +1,5 @@
-"""Tests of the panel's live section (sketch duet_live): the /api/live/* endpoints against the simulator in live mode
-(target "sim-live"), and the page's script run in node against a hand-written DOM with JSON recorded from the real
+"""Tests of the panel's live section (sketch duet_live): the /api/live/* and /api/take/* ("录一段") endpoints against
+the simulator in live mode (target "sim-live"), and the page's script run in node against a hand-written DOM with JSON recorded from the real
 server (page_harness.js). Standard library unittest.
 
     .venv/bin/python host/tests/test_web_live.py            (from esp32_base/)
@@ -27,9 +27,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import numpy as np  # noqa: E402
 
 import test_host  # noqa: E402  (its _Server and Http helpers)
-from duet_host import fake_audio, webapp  # noqa: E402
+from duet_host import fake_audio, proto, take, webapp  # noqa: E402
 from duet_host.clips import to_mono_24k  # noqa: E402
-from duet_host.link import SIM_EXE, Link, SimTransport  # noqa: E402
+from duet_host.link import SIM_EXE, Link, LinkError, SimTransport  # noqa: E402
 
 INDEX = HOST / "duet_host" / "web" / "index.html"
 HARNESS = Path(__file__).resolve().parent / "page_harness.js"
@@ -146,9 +146,13 @@ class TestWebLive(unittest.TestCase):
         self.assertEqual(st, 200, r)
         self.assertEqual(r["link"]["port"], "sim-live")
         s = self.state()
+        tk = s["live"].pop("take")
         self.assertEqual(s["live"], {"available": True, "running": False, "firmware": "duet_live", "source": "fake",
                                      "sing": False, "volume": 30, "plugin": "third_below", "tonic": 0,
-                                     "scale_busy": False, "recording": False})
+                                     "scale_busy": False, "recording": False, "take_available": True,
+                                     "take_tt_available": True})
+        self.assertEqual((tk["state"], tk["result"], tk["notes"], tk["volume"]), (0, 0, 0, 30))
+        self.assertEqual((tk["transpose"], tk["tempo"]), (0, 100))
         self.assertIsNone(s["board_audio"])                    # no audio= key: the page uses live.available
         st, r = self.c.post("/api/live/start")                 # empty body: the safe defaults
         self.assertEqual(st, 200, r)
@@ -374,6 +378,188 @@ class TestWebLive(unittest.TestCase):
         self.assertFalse(new["listen"] or new["sing"])
 
 
+def take_of(r):
+    return r["take"]
+
+
+def wait_take(c, state, timeout):
+    """Poll as the page does until the take is in that state. Returns (events since 0, last poll)."""
+    end, r = time.monotonic() + timeout, None
+    while time.monotonic() < end:
+        r = c.poll(0)
+        if take_of(r)["state"] == state:
+            return r
+        time.sleep(0.12)
+    return r
+
+
+CLEAN = [(60, 96, 464), (60, 592, 976), (67, 1088, 1968), (69, 2096, 2976), (67, 3088, 3968), (65, 4096, 4464),
+         (65, 4592, 4976), (64, 5088, 5968), (62, 6096, 6464), (62, 6592, 6976), (60, 7088, 7968)]
+HARM = [57, 57, 64, 65, 64, 62, 62, 60, 59, 59, 57]
+
+
+class TestWebTake(unittest.TestCase):
+    """录一段 against the live simulator. One server for the class; the tests run in name order."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.s = test_host._Server().start(cls)
+        cls.c = LiveClient(cls.s.http)
+        cls.app = cls.s.app
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.s.stop()
+
+    def assertChineseError(self, st, r, *must):
+        self.assertEqual(st, 400, r)
+        self.assertRegex(r.get("error", ""), CJK)
+        for m in must:
+            self.assertIn(m, r["error"])
+
+    def test_01_no_board_found(self):
+        def no_board(target):
+            raise LinkError("no board found (looking for USB id 303A:1001)")
+        self.app.connect = no_board                       # never the real "auto": the board here is not ours
+        try:
+            st, r = self.c.post("/api/take/start", {})
+            self.assertChineseError(st, r, "没找到板子", "USB")
+        finally:
+            del self.app.connect
+        for path in ("/api/take/stop", "/api/take/play", "/api/take/stop_play"):
+            st, r = self.c.post(path, {})
+            self.assertChineseError(st, r)
+        p = self.c.poll(0)
+        self.assertEqual((p["take_available"], take_of(p)["state"]), (False, 0))
+
+    def test_02_start_connects_by_itself_and_the_whole_take(self):
+        self.app.auto_target = "sim-live"                 # what "auto" means here: the live simulator
+        st, r = self.c.post("/api/take/start", {"melody": False, "harmony": False})
+        self.assertChineseError(st, r, "至少勾一个")
+        st, r = self.c.post("/api/take/start", {"fake": True, "auto_stop_s": 8.03})
+        self.assertEqual(st, 200, r)
+        self.assertEqual(self.app.link.port, "sim-live")
+        self.assertEqual((take_of(r)["state_name"], take_of(r)["fake"], r["plugin"], r["tonic"], r["volume"]),
+                         ("recording", True, "third_below", 0, 30))
+        session = r["session"]
+        time.sleep(2.0)
+        p = self.c.poll(0)
+        self.assertEqual(take_of(p)["state"], 1)
+        self.assertGreaterEqual(take_of(p)["notes"], 3)
+        self.assertGreater(take_of(p)["pos_ms"], 1500)
+        self.assertTrue(all(e["take"] and e["kind"] in (1, 2) for e in p["events"]), p["events"])
+        st, r2 = self.c.post("/api/live/start", {})        # real time is refused while a take runs
+        self.assertChineseError(st, r2, "录一段")
+        p = wait_take(self.c, 2, 9.0)                      # the timer stops it at 8.03 s and it plays
+        self.assertEqual((take_of(p)["state"], take_of(p)["notes"], take_of(p)["raw_notes"]), (2, 11, 14))
+        self.assertGreater(p["session"], session)          # playback is a new table
+        p = wait_take(self.c, 0, 11.0)
+        self.assertEqual((take_of(p)["state"], take_of(p)["result_name"], take_of(p)["notes"]), (0, "ok", 11))
+        pb = [(e["kind"], e["midi"], e["t_ms"]) for e in p["events"] if e["take"]]
+        notes = [{"midi": m, "on_ms": a, "off_ms": b} for m, a, b in CLEAN]
+        self.assertEqual(pb, take.playback_events(notes, HARM))
+        self.assertEqual(p["lost"], 0)
+
+    def test_03_replay_and_stop(self):
+        st, r = self.c.post("/api/take/play", {"harmony": False})
+        self.assertEqual(st, 200, r)
+        self.assertEqual((take_of(r)["state_name"], take_of(r)["melody"], take_of(r)["harmony"]), ("playing", True, False))
+        time.sleep(0.8)
+        st, r = self.c.post("/api/take/stop_play")
+        self.assertEqual((st, take_of(r)["state_name"]), (200, "idle"))
+        time.sleep(0.2)
+        ev = self.c.poll(0)["events"]
+        self.assertTrue(ev and all(e["kind"] in (1, 2) for e in ev), ev)   # melody only, ended at the stop
+        self.assertEqual(ev[-1]["kind"], 2)
+
+    def test_03b_transpose_and_tempo(self):
+        """The 11-note take of test_02, replayed with the playback settings (firmware 0.5.0)."""
+        notes = [{"midi": m, "on_ms": a, "off_ms": b} for m, a, b in CLEAN]
+        for bad in ({"transpose": "up"}, {"transpose": 1.5}, {"tempo": None}, {"tempo": True}):
+            st, r = self.c.post("/api/take/play", bad)
+            self.assertChineseError(st, r)
+        st, r = self.c.post("/api/take/play", {"transpose": 3, "tempo": 200})
+        self.assertEqual(st, 200, r)
+        self.assertTrue(r["take_tt_available"])
+        self.assertEqual((take_of(r)["state_name"], take_of(r)["transpose"], take_of(r)["tempo"], take_of(r)["dur_ms"]),
+                         ("playing", 3, 200, 3984))
+        p = wait_take(self.c, 0, 7.0)
+        self.assertEqual((take_of(p)["state"], take_of(p)["result_name"], take_of(p)["transpose"]), (0, "ok", 3))
+        pb = [(e["kind"], e["midi"], e["t_ms"]) for e in p["events"] if e["take"]]
+        self.assertEqual(pb, take.playback_events(notes, HARM, transpose=3, tempo=200))
+        self.assertTrue(any("移调 +3 半音，速度 200%" in e["text"] for e in list(self.app.events)[:3]))
+        # clamped into range, then the old meaning: no settings = as recorded
+        st, r = self.c.post("/api/take/play", {"transpose": -30, "tempo": 20, "harmony": False})
+        self.assertEqual((st, take_of(r)["transpose"], take_of(r)["tempo"], take_of(r)["dur_ms"]), (200, -12, 50, 15936))
+        time.sleep(0.6)
+        st, r = self.c.post("/api/take/play", {})
+        self.assertEqual((st, take_of(r)["transpose"], take_of(r)["tempo"], take_of(r)["dur_ms"]), (200, 0, 100, 7968))
+        time.sleep(0.3)
+        st, r = self.c.post("/api/take/stop_play")
+        self.assertEqual((st, take_of(r)["state_name"]), (200, "idle"))
+        # a firmware before 0.5.0 (INFO take=1): the settings are sent as 0 / 100, and the message says so
+        info = dict(self.app.link_info)
+        try:
+            self.app.link_info["take"] = "1"
+            st, r = self.c.post("/api/take/play", {"transpose": 5, "tempo": 150})
+            self.assertEqual(st, 200, r)
+            self.assertFalse(r["take_tt_available"])
+            self.assertEqual((take_of(r)["transpose"], take_of(r)["tempo"]), (0, 100))
+            self.assertIn("还不会移调", self.app.events[0]["text"])        # say() puts the newest first
+        finally:
+            self.app.link_info = info
+        st, r = self.c.post("/api/take/stop_play")
+        self.assertEqual(st, 200, r)
+
+    def test_04_stop_without_playing_and_empty(self):
+        st, r = self.c.post("/api/take/start", {"fake": True})
+        self.assertEqual(st, 200, r)
+        time.sleep(0.6)
+        st, r = self.c.post("/api/take/stop", {"play": False})
+        self.assertEqual((st, take_of(r)["state_name"], take_of(r)["notes"]), (200, "idle", 1))
+        st, r = self.c.post("/api/take/start", {})          # the simulator's real microphone: silence
+        self.assertEqual(st, 200, r)
+        time.sleep(1.0)  # 0.7.0: > 700 ms, else the 1-note take before it is "kept"
+        st, r = self.c.post("/api/take/stop", {"play": True})
+        self.assertEqual((st, take_of(r)["state_name"], take_of(r)["result_name"]), (200, "idle", "no_notes"))
+        st, r = self.c.post("/api/take/play", {})
+        self.assertChineseError(st, r, "还没有录好的一段")
+        self.assertEqual((take_of(self.c.poll(0))["transpose"], take_of(self.c.poll(0))["tempo"]), (0, 100))
+
+    def test_05_the_board_button_shows_up_without_a_click(self):
+        lk = self.app.link
+        # a fake take to play again (the button records the real microphone, silence here)
+        self.assertEqual(self.c.post("/api/take/start", {"fake": True})[0], 200)
+        time.sleep(1.2)
+        self.assertEqual(self.c.post("/api/take/stop", {"play": False})[0], 200)
+        for _ in range(2):                                  # double click on the "board" (no Mac: it replays)
+            lk.sim_button(True)
+            time.sleep(0.08)
+            lk.sim_button(False)
+            time.sleep(0.12)
+        time.sleep(0.5)                                     # 0.7.0: it acts 400 ms after the second release
+        live = self.c.h.json("GET", "/api/state")[1]["live"]   # the slow poll sees it
+        self.assertEqual(live["take"]["state_name"], "playing")     # (later periodic states clear "button")
+        lk.sim_button(True)                                 # a press stops it
+        time.sleep(0.08)
+        lk.sim_button(False)
+        time.sleep(0.2)
+        self.assertEqual(take_of(self.c.poll(0))["state_name"], "idle")
+        time.sleep(0.3)                                     # 0.7.0: presses within 400 ms of a stop are swallowed
+        lk.sim_button(True)                                 # 0.7.0: a single click records (0.6.1: a long press)
+        time.sleep(0.1)
+        lk.sim_button(False)
+        time.sleep(1.2)  # 0.7.0: > 700 ms, so its stop is an empty take, not "kept"
+        self.assertEqual(take_of(self.c.poll(0))["state_name"], "recording")
+
+    def test_06_disconnect_stops_the_take(self):
+        lk = self.app.link
+        self.assertEqual(lk.take_ctrl(proto.TK_CMD_QUERY)["state"], 1)   # still recording from test_05
+        self.assertEqual(self.c.post("/api/link", {"target": "none"})[0], 200)
+        self.assertEqual(lk.last_take_state["state"], 0)                 # its last answer, before close
+        self.assertEqual(lk.last_take_state["result_name"], "no_notes")  # stopped without playing
+
+
 class TestServerShutdown(unittest.TestCase):
     def test_disconnect_at_shutdown_stops_the_board(self):
         # main() ends with app.disconnect(quiet=True) (Ctrl-C or SIGTERM); _Server.stop does the same
@@ -437,6 +623,32 @@ class TestPageInNode(unittest.TestCase):
             st, fx["stop_reply"] = c.post("/api/live/stop")
             time.sleep(0.3)
             fx["stopped"] = snap()
+            # 录一段: a fake take (record, play, done), then a take started by the board's button
+            st, fx["take_start_reply"] = c.post("/api/take/start", {"fake": True, "auto_stop_s": 8.03})
+            assert st == 200, fx["take_start_reply"]
+            time.sleep(2.2)
+            fx["take_recording"] = snap()
+            wait_take(c, 2, 9.0)
+            end = time.monotonic() + 6
+            while True:                             # a moment where both voices sound
+                time.sleep(0.15)
+                sn = snap()
+                p = sn["poll"]
+                if (p["now"]["her"] >= 0 and p["now"]["duet"] >= 0 and len(p["events"]) >= 6) or time.monotonic() > end:
+                    break
+            fx["take_playing"] = sn
+            wait_take(c, 0, 10.0)
+            fx["take_done"] = snap()
+            lk = app.link
+            lk.sim_button(True)                     # 0.7.0: a single click records (0.6.1: a long press)
+            time.sleep(0.1)
+            lk.sim_button(False)
+            time.sleep(1.2)  # 0.7.0: > 700 ms (not "kept")
+            fx["button_recording"] = snap()
+            lk.sim_button(True)
+            time.sleep(0.08)
+            lk.sim_button(False)
+            time.sleep(0.3)
         finally:
             s.stop()
         cls.tmp = tempfile.TemporaryDirectory()
@@ -464,6 +676,14 @@ class TestPageInNode(unittest.TestCase):
         self.assertTrue(fx["listening"]["state"]["live"]["running"])
         self.assertGreaterEqual(fx["listening"]["poll"]["now"]["her"], 0)
         self.assertFalse(fx["stopped"]["poll"]["running"])
+        self.assertEqual(fx["take_recording"]["poll"]["take"]["state"], 1)
+        self.assertEqual(fx["take_playing"]["poll"]["take"]["state"], 2)
+        self.assertEqual((fx["take_done"]["poll"]["take"]["state"], fx["take_done"]["poll"]["take"]["notes"]), (0, 11))
+        self.assertEqual(fx["button_recording"]["state"]["live"]["take"]["state"], 1)
+        # the status screen (firmware 0.6.0): the simulator has none and says so in INFO; the page gets it whole
+        self.assertEqual(fx["live_idle"]["state"]["link"]["info"].get("oled"), "0")
+        self.assertNotIn("oled_addr", fx["live_idle"]["state"]["link"]["info"])
+        self.assertNotIn("oled", fx["sketch1"]["state"]["link"]["info"])
 
     def test_script_syntax(self):
         html = INDEX.read_text(encoding="utf-8")
@@ -485,6 +705,175 @@ class TestPageInNode(unittest.TestCase):
         self.assertRegex(out, r"\d+ passed, 0 failed")
 
 
+# ====================================================================== the customer's page ("/", web/app.html)
+APP = HOST / "duet_host" / "web" / "app.html"
+APP_HARNESS = Path(__file__).resolve().parent / "app_harness.js"
+
+
+def drawn(notes, tr=0, tp=100):
+    """The note picture the page must draw for a take (/api/take/current notes) played at tr / tp:
+    [voice, midi, t0, t1] for her notes and Duet's (none where Duet has no note), the board's arithmetic."""
+    out = []
+    for n in notes:
+        a, b = take.play_ms(n["on_ms"], tp), take.play_ms(n["off_ms"], tp)
+        out.append(["you", take.play_note(n["midi"], tr), a, b])
+        if n["duet"] >= 0:
+            out.append(["duet", take.play_note(n["duet"], tr), a, b])
+    return out
+
+
+class TestCustomerPage(unittest.TestCase):
+    """The routes, /api/take/current against what the simulator really plays, and app_harness.js over JSON recorded
+    from the real server while the page's whole take is done by hand: connect (sim-live), a fake take stopped in
+    the middle of a note, its playback, a replay at +3 semitones / 150 %, a take started by the board's button, and
+    an empty take."""
+
+    @classmethod
+    def setUpClass(cls):
+        s = test_host._Server().start(cls)
+        h = s.http
+        c = LiveClient(h)
+        cls.routes = {}
+        fx = {}
+        try:
+            for path in ("/", "/dev", "/index.html"):
+                cls.routes[path] = h.req("GET", path)
+            st, cls.current_none = h.json("GET", "/api/take/current")
+            assert st == 200
+            fx["none"] = {"poll": c.poll(0)}
+            st, fx["link_reply"] = c.post("/api/link", {"target": "sim-live"})
+            assert st == 200, fx["link_reply"]
+            body = {"plugin": "third_below", "tonic": 0, "volume": 30, "bpm": 120, "melody": True, "harmony": True,
+                    "transpose": 0, "tempo": 100, "fake": True}
+            st, fx["start_reply"] = c.post("/api/take/start", body)
+            assert st == 200, fx["start_reply"]
+            t0 = time.monotonic()
+            end = t0 + 4
+            while True:                             # a moment where she is heard, with a few notes already
+                time.sleep(0.12)
+                p = c.poll(0)
+                if (p["now"]["her"] >= 0 and len([e for e in p["events"] if e["kind"] == 1]) >= 3) or time.monotonic() > end:
+                    break
+            fx["recording"] = {"poll": p}
+            time.sleep(max(0.0, 2.5 - (time.monotonic() - t0)))   # inside the 4th note (69, 2096 .. 2976 ms)
+            st, fx["stop_reply"] = c.post("/api/take/stop", {"play": True})
+            assert st == 200, fx["stop_reply"]
+            st, fx["current"] = h.json("GET", "/api/take/current")
+            time.sleep(0.4)
+            fx["playing"] = {"poll": c.poll(0)}
+            fx["done"] = {"poll": wait_take(c, 0, 8.0)}
+            st, fx["replay_reply"] = c.post("/api/take/play", {"melody": True, "harmony": True, "volume": 30,
+                                                                "transpose": 3, "tempo": 150})
+            assert st == 200, fx["replay_reply"]
+            time.sleep(0.5)
+            fx["replaying"] = {"poll": c.poll(0)}
+            st, fx["stop_play_reply"] = c.post("/api/take/stop_play")
+            time.sleep(0.2)
+            fx["replay_stopped"] = {"poll": c.poll(0)}
+            lk = s.app.link
+            lk.sim_button(True)                     # 0.7.0: a single click on the "board" records (silence);
+            time.sleep(0.1)                         # 0.6.1 needed a long press
+            lk.sim_button(False)
+            time.sleep(1.2)  # 0.7.0: > 700 ms (not "kept")
+            fx["button_recording"] = {"poll": c.poll(0)}
+            lk.sim_button(True)                     # a press: stop at once; nothing was heard
+            time.sleep(0.1)
+            lk.sim_button(False)
+            time.sleep(0.3)
+            fx["no_notes"] = {"poll": c.poll(0)}
+            fx["no_notes_current"] = h.json("GET", "/api/take/current")[1]
+        finally:
+            s.stop()
+        fx["expect_base"] = drawn(fx["current"]["notes"])
+        fx["expect_tt"] = drawn(fx["current"]["notes"], 3, 150)
+        cls.fx = fx
+        cls.node = find_node()
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.fix = Path(cls.tmp.name) / "app_fixtures.json"
+        cls.fix.write_text(json.dumps(fx, ensure_ascii=False))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_routes(self):
+        st, h, data = self.routes["/"]
+        self.assertEqual((st, h["Content-Type"].split(";")[0]), (200, "text/html"))
+        self.assertEqual(data, APP.read_bytes())
+        for path in ("/dev", "/index.html"):
+            st, h, data = self.routes[path]
+            self.assertEqual(st, 200)
+            self.assertEqual(data, INDEX.read_bytes(), path)          # the developer page, byte for byte
+
+    def test_take_current_before_any_take(self):
+        r = self.current_none
+        self.assertEqual((r["seen"], r["notes"], r["state"], r["rev"]), (False, [], 0, 0))
+
+    def test_take_current_is_what_the_board_plays(self):
+        cur = self.fx["current"]
+        self.assertTrue(cur["seen"])
+        self.assertTrue(cur["matches_board"])
+        self.assertEqual(len(cur["notes"]), take_of(self.fx["stop_reply"])["notes"])
+        self.assertGreaterEqual(len(cur["notes"]), 4)
+        self.assertEqual([n["midi"] for n in cur["notes"][:4]], [60, 60, 67, 69])
+        self.assertEqual((cur["plugin"], cur["tonic"], cur["key"], cur["bpm"]), ("third_below", 0, "C", 120))
+        self.assertEqual(cur["rev"], self.fx["stop_reply"]["take_rev"])
+        self.assertEqual(cur["dur_ms"], cur["notes"][-1]["off_ms"])
+        for n in cur["notes"]:
+            self.assertEqual(set(n), {"midi", "name", "on_ms", "off_ms", "duet", "duet_name"})
+        # the last note was still sounding at the stop: the board closed it, the mirror has the same end
+        pb = [(e["kind"], e["midi"], e["t_ms"]) for e in self.fx["done"]["poll"]["events"] if e["take"]]
+        notes = [{"midi": n["midi"], "on_ms": n["on_ms"], "off_ms": n["off_ms"]} for n in cur["notes"]]
+        self.assertEqual(pb, take.playback_events(notes, [n["duet"] for n in cur["notes"]]))
+        self.assertEqual(take_of(self.fx["replaying"]["poll"])["transpose"], 3)
+        self.assertEqual(take_of(self.fx["replaying"]["poll"])["tempo"], 150)
+        self.assertEqual(take_of(self.fx["no_notes"]["poll"])["result_name"], "no_notes")
+        self.assertEqual(self.fx["no_notes_current"]["notes"], [])
+        self.assertEqual(take_of(self.fx["button_recording"]["poll"])["state"], 1)
+
+    def test_page_in_node(self):
+        if self.node is None:
+            self.skipTest("node not found (looked at /usr/local/bin/node and PATH): the page's script was not run")
+        r = subprocess.run([self.node, str(APP_HARNESS), str(APP), str(self.fix)], capture_output=True, text=True,
+                           timeout=120)
+        out = r.stdout + r.stderr
+        if r.returncode != 0:
+            print(out)
+        self.assertEqual(r.returncode, 0, "\n".join(l for l in out.splitlines() if not l.startswith("ok ")))
+        self.assertRegex(out, r"\d+ passed, 0 failed")
+
+    def test_script_syntax(self):
+        if self.node is None:
+            self.skipTest("node not found")
+        scripts = re.findall(r"<script>(.*?)</script>", APP.read_text(encoding="utf-8"), re.S)
+        self.assertEqual(len(scripts), 1)
+        with tempfile.TemporaryDirectory() as d:
+            js = Path(d) / "app.js"
+            js.write_text(scripts[0], encoding="utf-8")
+            r = subprocess.run([self.node, "--check", str(js)], capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_static(self):
+        html = APP.read_text(encoding="utf-8")
+        low = html.lower()
+        self.assertEqual(low.replace("http://www.w3.org/2000/svg", "").count("http"), 0)   # offline: no links out
+        for bad in ("<script src", "<link ", "@import", "url(", "innerhtml", "alert("):
+            self.assertNotIn(bad, low)
+        for s in ("prefers-color-scheme: dark", "prefers-reduced-motion", ":root", "font-variant-numeric: tabular-nums",
+                  ":focus-visible", '"PingFang SC", "Hiragino Sans GB", "Noto Sans SC", system-ui, sans-serif',
+                  "/api/live/poll", "/api/take/current", "/api/take/start", "/api/take/stop", "/api/take/play",
+                  "/api/take/stop_play", "/api/link", 'href="/dev"', "localStorage", "try {"):
+            self.assertIn(s, html)
+        css = html[html.index("<style>"):html.index("</style>")]
+        root_rule = css[css.index(":root {"):css.index("}", css.index(":root {"))]
+        # every colour is a custom property on :root (or its dark twin), none hard-coded elsewhere
+        outside = re.sub(r":root \{[^}]*\}", "", css)
+        self.assertEqual(re.findall(r"#[0-9A-Fa-f]{3,6}\b", outside), [])
+        self.assertIn("--you:", root_rule)
+        self.assertIn("--duet:", root_rule)
+        self.assertEqual(html.count('"auto"'), 1)          # the one connect target without the test hook
+
+
 class TestPageStatic(unittest.TestCase):
     """The same safe defaults, read with Python, in case node is missing."""
 
@@ -502,11 +891,16 @@ class TestPageStatic(unittest.TestCase):
         self.assertNotIn(" checked", self.tag("live-sing"))
         self.assertNotIn(" checked", self.tag("live-mac-sound"))
         self.assertIn('value="30"', self.tag("live-vol"))
+        self.assertIn(" checked", self.tag("take-mel"))
+        self.assertIn(" checked", self.tag("take-harm"))
 
     def test_texts(self):
-        for s in ("现场：你唱，Duet 配和声", "连模拟器（现场版）", "/api/live/start", "/api/live/set", "/api/live/stop",
-                  "/api/live/scale", "/api/live/poll", "/api/live/record", "第一次这样试", "sh tools/upload_firmware.sh duet_live --yes-upload",
-                  "GPIO 11", "GPIO 4", "GPIO 21", "lane-now"):
+        for s in ("录一段，Duet 配上和声放给你听", "连模拟器（现场版）", "/api/live/start", "/api/live/set", "/api/live/stop",
+                  "/api/live/scale", "/api/live/poll", "/api/live/record", "/api/take/start", "/api/take/stop",
+                  "/api/take/play", "/api/take/stop_play", "设置和测试", "测试用（不接麦克风也能试）",
+                  "sh tools/upload_firmware.sh duet_live --yes-upload", "GPIO 11", "GPIO 4", "GPIO 21 对 GND",
+                  "长按开始录，短按停下并回放，回放时按一下停，空闲时双击再放一遍", "lane-now",
+                  'id="oled-state"', "屏幕：已找到", "屏幕：没找到"):
             self.assertIn(s, self.html)
         self.assertEqual(self.html.count('"auto"'), 1)
 

@@ -138,19 +138,20 @@ int PitchTracker::process(PitchEvent* ev) {
     pitch_hist_[PT_SETTLE_FRAMES - 1] = midiF;
     rms_hist_[PT_SETTLE_FRAMES - 1] = rms;
 
-    if (hist_count_ >= PT_SETTLE_FRAMES) {
+    if (hist_count_ >= settle_n_) {
+      const int n0 = PT_SETTLE_FRAMES - settle_n_;  // the newest settle_n_ readings (all 5 by default)
       float tmp[PT_SETTLE_FRAMES];
       float lo = 1e9f, hi = -1e9f, peak = 0.0f;
-      for (int i = 0; i < PT_SETTLE_FRAMES; i++) {
-        tmp[i] = pitch_hist_[i];
+      for (int i = 0; i < settle_n_; i++) {
+        tmp[i] = pitch_hist_[n0 + i];
         if (tmp[i] < lo) lo = tmp[i];
         if (tmp[i] > hi) hi = tmp[i];
-        if (rms_hist_[i] > peak) peak = rms_hist_[i];
+        if (rms_hist_[n0 + i] > peak) peak = rms_hist_[n0 + i];
       }
 
       // only act once the pitch has stopped sliding
       if (hi - lo <= PT_SETTLE_SPREAD) {
-        for (int i = 1; i < PT_SETTLE_FRAMES; i++) {  // insertion sort for the median
+        for (int i = 1; i < settle_n_; i++) {  // insertion sort for the median
           float v = tmp[i];
           int j = i - 1;
           while (j >= 0 && tmp[j] > v) {
@@ -159,7 +160,7 @@ int PitchTracker::process(PitchEvent* ev) {
           }
           tmp[j + 1] = v;
         }
-        float med = tmp[PT_SETTLE_FRAMES / 2];
+        float med = tmp[settle_n_ / 2];
 
         int target = (active_ >= 0 && fabsf(med - active_) < PT_HYSTERESIS) ? active_ : (int)lroundf(med);
 

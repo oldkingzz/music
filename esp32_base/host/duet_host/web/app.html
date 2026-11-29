@@ -1,0 +1,856 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Duet</title>
+<style>
+:root {
+  --bg: #EDF1F4;
+  --ink: #142230;
+  --muted: #566676;
+  --line: #CBD5DE;
+  --sheet: #FBFCFD;
+  --band: #EEF2F6;
+  --grid: #D5DEE6;
+  --you: #1F66D1;
+  --you-edge: #12479A;
+  --duet: #E39B12;
+  --duet-edge: #9A6400;
+  --rec: #D63A2B;
+  --rec-ink: #FFFFFF;
+  --play: #142230;
+  --play-ink: #FFFFFF;
+  --btn: #FFFFFF;
+  --focus: #1F66D1;
+  --ok: #1F66D1;
+  --warn: #B2361F;
+  --shadow: rgba(20, 34, 48, 0.10);
+  --name-font: ui-rounded, "SF Pro Rounded", "Hiragino Maru Gothic ProN", "Arial Rounded MT Bold", "PingFang SC", system-ui, sans-serif;
+  --text-font: "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0E1620;
+    --ink: #E4EBF2;
+    --muted: #93A3B3;
+    --line: #2B3A4A;
+    --sheet: #132030;
+    --band: #172639;
+    --grid: #24354A;
+    --you: #6AAEFF;
+    --you-edge: #A9D0FF;
+    --duet: #F6C04A;
+    --duet-edge: #FFE19A;
+    --rec: #FF6A55;
+    --rec-ink: #2A0B06;
+    --play: #E4EBF2;
+    --play-ink: #0E1620;
+    --btn: #182638;
+    --focus: #8CC2FF;
+    --ok: #6AAEFF;
+    --warn: #FF8C78;
+    --shadow: rgba(0, 0, 0, 0.35);
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--text-font);
+  font-size: 16px;
+  line-height: 1.5;
+}
+.wrap { max-width: 980px; margin: 0 auto; padding: 20px 16px 28px; }
+button, input, select { font: inherit; color: inherit; }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+.num { font-variant-numeric: tabular-nums; }
+
+/* ---- header */
+.top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.mark { width: 44px; height: 30px; flex: none; }
+.mark .m-you { fill: var(--you); }
+.mark .m-duet { fill: var(--duet); mix-blend-mode: multiply; }
+@media (prefers-color-scheme: dark) { .mark .m-duet { mix-blend-mode: screen; } }
+.name { font-family: var(--name-font); font-size: 34px; font-weight: 700; letter-spacing: -0.01em; line-height: 1; margin: 0; }
+.promise { margin: 4px 0 0; color: var(--muted); font-size: 15px; }
+.top-right { display: flex; align-items: center; gap: 10px; margin-top: 4px; }
+.pill { display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 12px; border-radius: 15px;
+        border: 1px solid var(--line); font-size: 13px; color: var(--muted); white-space: nowrap; }
+.pill-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--line); }
+.pill[data-state="on"] { color: var(--ink); }
+.pill[data-state="on"] .pill-dot { background: var(--ok); }
+.pill[data-state="wait"] .pill-dot { background: var(--duet); }
+.lang { display: inline-flex; border: 1px solid var(--line); border-radius: 15px; overflow: hidden; height: 30px; }
+.lang button { border: 0; background: transparent; padding: 0 11px; font-size: 13px; cursor: pointer; color: var(--muted); }
+.lang button[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
+
+/* ---- the stage: button, words, the picture */
+.stage { margin-top: 28px; }
+.act { display: grid; grid-template-columns: auto 1fr; gap: 22px; align-items: center; }
+.rec {
+  width: 136px; height: 136px; border-radius: 50%; flex: none;
+  border: 2px solid var(--ink); background: var(--btn); color: var(--ink);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  cursor: pointer; position: relative; box-shadow: 0 6px 18px var(--shadow);
+  transition: background-color .2s, color .2s, border-color .2s, transform .1s;
+}
+.rec:active { transform: scale(0.97); }
+.rec svg { width: 34px; height: 34px; }
+.rec .i-dot { fill: var(--rec); }
+.rec .i-sq, .rec .i-tri { fill: currentColor; }
+.rec .i-sq, .rec .i-tri { display: none; }
+.rec[data-mode="rec"] .i-dot, .rec[data-mode="play"] .i-dot { display: none; }
+.rec[data-mode="rec"] .i-sq, .rec[data-mode="play"] .i-sq { display: inline; }
+.rec-label { font-size: 19px; font-weight: 700; line-height: 1.1; }
+.rec-time { font-size: 14px; font-weight: 600; line-height: 1; min-height: 14px; }
+.rec[data-mode="rec"] { background: var(--rec); border-color: var(--rec); color: var(--rec-ink); }
+.rec[data-mode="play"] { background: var(--play); border-color: var(--play); color: var(--play-ink); }
+.rec[data-mode="rec"]::after {
+  content: ""; position: absolute; inset: -2px; border-radius: 50%; border: 2px solid var(--rec);
+  animation: pulse 1.6s ease-out infinite; pointer-events: none;
+}
+@keyframes pulse { from { transform: scale(1); opacity: .7; } to { transform: scale(1.28); opacity: 0; } }
+.rec[aria-busy="true"] { cursor: progress; opacity: .75; }
+.say { min-width: 0; }
+.status { font-size: 22px; font-weight: 600; line-height: 1.35; margin: 0; overflow-wrap: anywhere; }
+.status[data-tone="warn"] { color: var(--warn); }
+.sub { margin: 6px 0 0; color: var(--muted); min-height: 1.5em; }
+.retry { margin-top: 10px; border: 1px solid var(--ink); background: transparent; border-radius: 18px;
+         padding: 5px 16px; cursor: pointer; font-weight: 600; }
+.hint { margin: 12px 0 0; color: var(--muted); font-size: 14px; padding-left: 10px; border-left: 2px solid var(--line); }
+
+.sheet { margin: 26px 0 0; background: var(--sheet); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px 10px; }
+.legend { display: flex; align-items: center; gap: 18px; font-size: 14px; color: var(--muted); }
+.legend .who { display: inline-flex; align-items: center; gap: 7px; color: var(--ink); font-weight: 600; }
+.sw { width: 22px; height: 9px; border-radius: 5px; display: inline-block; }
+.sw-you { background: var(--you); }
+.sw-duet { background: var(--duet); box-shadow: inset 0 0 0 1px var(--duet-edge); }
+.clock { margin-left: auto; font-size: 14px; }
+.roll { position: relative; height: 240px; margin-top: 8px; }
+.roll svg { display: block; width: 100%; height: 100%; }
+.roll .band { fill: var(--band); }
+.roll .gl { stroke: var(--grid); stroke-width: 1; }
+.roll .gl-c { stroke: var(--line); }
+.roll .lab { fill: var(--muted); font-size: 11px; font-family: var(--text-font); font-variant-numeric: tabular-nums; }
+.roll .n-you { fill: var(--you); }
+.roll .n-duet { fill: var(--duet); stroke: var(--duet-edge); stroke-width: 1; }
+.roll .n.muted { opacity: .18; }
+.roll .n.lit { stroke: var(--ink); stroke-width: 2; }
+.roll .n.open { opacity: .75; }
+.roll .ph { stroke: var(--ink); stroke-width: 2; }
+.roll .ph-rec { stroke: var(--rec); }
+.empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+         text-align: center; padding: 0 18px; gap: 6px; }
+.empty svg.ghost { position: absolute; inset: 0; width: 100%; height: 100%; }
+.ghost .g-you { fill: none; stroke: var(--you); stroke-width: 1.5; stroke-dasharray: 4 4; opacity: .55; }
+.ghost .g-duet { fill: none; stroke: var(--duet-edge); stroke-width: 1.5; stroke-dasharray: 4 4; opacity: .55; }
+.ghost .g-line { stroke: var(--grid); stroke-width: 1; }
+.empty p { position: relative; margin: 0; max-width: 34em; background: var(--sheet); padding: 2px 8px; border-radius: 6px; }
+.empty .e1 { font-weight: 600; }
+.empty .e2 { color: var(--muted); font-size: 14px; }
+
+/* ---- the few settings */
+.controls { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line); }
+.row1 { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 22px; }
+.again { display: inline-flex; align-items: center; gap: 8px; height: 42px; padding: 0 18px; border-radius: 21px;
+         border: 1.5px solid var(--ink); background: transparent; cursor: pointer; font-weight: 600; }
+.again svg { width: 14px; height: 14px; fill: currentColor; }
+.again:disabled, .rec:disabled { opacity: .4; cursor: default; }
+.voices { display: flex; flex-wrap: wrap; gap: 10px 20px; }
+.tog { display: inline-flex; align-items: center; gap: 9px; cursor: pointer; }
+.tog input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.tog-ui { width: 38px; height: 22px; border-radius: 11px; background: var(--line); position: relative; flex: none; transition: background-color .15s; }
+.tog-ui::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%;
+                 background: var(--sheet); transition: transform .15s; }
+.tog input:checked + .tog-ui::after { transform: translateX(16px); }
+.tog input:checked + .tog-you { background: var(--you); }
+.tog input:checked + .tog-duet { background: var(--duet); }
+.tog input:focus-visible + .tog-ui { outline: 3px solid var(--focus); outline-offset: 2px; }
+.tog input:disabled + .tog-ui { opacity: .6; }
+.grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px 24px; margin-top: 18px; }
+.field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.field-head { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; color: var(--muted); }
+.field-head output { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+.field input[type="range"] { width: 100%; accent-color: var(--ink); margin: 4px 0; }
+.field select { height: 36px; border-radius: 8px; border: 1px solid var(--line); background: var(--sheet); padding: 0 8px; }
+.help { font-size: 13px; color: var(--muted); }
+footer { margin-top: 34px; font-size: 13px; }
+footer a { color: var(--muted); }
+
+@media (max-width: 760px) {
+  .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 480px) {
+  .wrap { padding-top: 14px; }
+  .name { font-size: 28px; }
+  .act { gap: 16px; }
+  .rec { width: 112px; height: 112px; }
+  .rec svg { width: 28px; height: 28px; }
+  .rec-label { font-size: 17px; }
+  .status { font-size: 19px; }
+  .roll { height: 190px; }
+  .grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+  <div class="brand">
+    <svg class="mark" viewBox="0 0 44 30" aria-hidden="true"><circle class="m-you" cx="15" cy="15" r="12"/><circle class="m-duet" cx="29" cy="15" r="12"/></svg>
+    <div>
+      <h1 class="name">Duet</h1>
+      <p class="promise" id="t-promise">唱一段，Duet 给你配上和声。</p>
+    </div>
+  </div>
+  <div class="top-right">
+    <span class="pill" id="pill" data-state="off"><span class="pill-dot"></span><span id="pill-text">未连接</span></span>
+    <div class="lang" role="group" id="lang-group" aria-label="语言 / Language">
+      <button type="button" id="lang-zh" aria-pressed="true">中</button>
+      <button type="button" id="lang-en" aria-pressed="false">EN</button>
+    </div>
+  </div>
+</header>
+
+<main>
+<section class="stage">
+  <div class="act">
+    <button type="button" class="rec" id="rec" data-mode="idle" aria-describedby="status">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle class="i-dot" cx="12" cy="12" r="8"/><rect class="i-sq" x="5" y="5" width="14" height="14" rx="2"/></svg>
+      <span class="rec-label" id="rec-label">录音</span>
+      <span class="rec-time num" id="rec-time"></span>
+    </button>
+    <div class="say">
+      <p class="status" id="status" role="status" aria-live="polite">按下按钮，唱一段或放一段旋律</p>
+      <p class="sub" id="sub">第一次按会先连上 Duet。</p>
+      <button type="button" class="retry" id="retry" hidden>再试一次</button>
+      <p class="hint" id="t-hint">也可以直接按 Duet 上的按钮：长按开始录，短按停下并播放。</p>
+    </div>
+  </div>
+
+  <figure class="sheet" id="sheet">
+    <figcaption class="legend">
+      <span class="who"><i class="sw sw-you"></i><span id="t-you">你</span></span>
+      <span class="who"><i class="sw sw-duet"></i><span id="t-duet">Duet</span></span>
+      <span class="clock num" id="clock"></span>
+    </figcaption>
+    <div class="roll" id="roll">
+      <svg id="roll-svg" role="img" aria-label="这一段的音符图"></svg>
+      <div class="empty" id="roll-empty">
+        <svg class="ghost" viewBox="0 0 600 200" preserveAspectRatio="none" aria-hidden="true">
+          <line class="g-line" x1="0" y1="50" x2="600" y2="50"/><line class="g-line" x1="0" y1="100" x2="600" y2="100"/><line class="g-line" x1="0" y1="150" x2="600" y2="150"/>
+          <rect class="g-you" x="40" y="96" width="60" height="10" rx="5"/><rect class="g-duet" x="40" y="126" width="60" height="10" rx="5"/>
+          <rect class="g-you" x="120" y="66" width="60" height="10" rx="5"/><rect class="g-duet" x="120" y="96" width="60" height="10" rx="5"/>
+          <rect class="g-you" x="200" y="56" width="90" height="10" rx="5"/><rect class="g-duet" x="200" y="86" width="90" height="10" rx="5"/>
+          <rect class="g-you" x="310" y="76" width="60" height="10" rx="5"/><rect class="g-duet" x="310" y="106" width="60" height="10" rx="5"/>
+          <rect class="g-you" x="390" y="86" width="60" height="10" rx="5"/><rect class="g-duet" x="390" y="116" width="60" height="10" rx="5"/>
+          <rect class="g-you" x="470" y="96" width="90" height="10" rx="5"/><rect class="g-duet" x="470" y="126" width="90" height="10" rx="5"/>
+        </svg>
+        <p class="e1" id="t-empty1">你唱的音会一个个画在这里，Duet 的和声用另一种颜色画在旁边。</p>
+        <p class="e2" id="t-empty2">从左到右是时间，越往上音越高。</p>
+      </div>
+    </div>
+  </figure>
+</section>
+
+<section class="controls" id="controls" aria-label="播放设置">
+  <div class="row1">
+    <button type="button" class="again" id="again" disabled><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M3 1.5 L12.5 7 L3 12.5 Z"/></svg><span id="t-again">再放一遍</span></button>
+    <div class="voices" role="group" id="voices" aria-label="放哪些声音">
+      <label class="tog"><input type="checkbox" id="mel" checked><span class="tog-ui tog-you"></span><span id="t-mel">我的旋律</span></label>
+      <label class="tog"><input type="checkbox" id="harm" checked><span class="tog-ui tog-duet"></span><span id="t-harm">Duet 的和声</span></label>
+    </div>
+  </div>
+  <div class="grid">
+    <label class="field"><span class="field-head"><span id="t-pitch">音高</span><output id="pitch-out">原调</output></span>
+      <input type="range" id="pitch" min="-12" max="12" step="1" value="0"></label>
+    <label class="field"><span class="field-head"><span id="t-speed">速度</span><output id="speed-out">原速</output></span>
+      <input type="range" id="speed" min="50" max="150" step="5" value="100"></label>
+    <label class="field"><span class="field-head"><span id="t-vol">音量</span><output id="vol-out" class="num">30</output></span>
+      <input type="range" id="vol" min="0" max="100" step="5" value="30"></label>
+    <label class="field"><span class="field-head"><span id="t-key">这首歌的调</span></span>
+      <select id="key">
+        <option value="0" selected>C</option><option value="1">C#</option><option value="2">D</option><option value="3">D#</option>
+        <option value="4">E</option><option value="5">F</option><option value="6">F#</option><option value="7">G</option>
+        <option value="8">G#</option><option value="9">A</option><option value="10">A#</option><option value="11">B</option>
+      </select>
+      <span class="help" id="t-key-help">Duet 按这个调配和声，录之前选好。</span></label>
+  </div>
+</section>
+</main>
+
+<footer><a href="/dev" id="dev-link">开发者面板 / Developer panel</a></footer>
+</div>
+<script>
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var SVGNS = "http://www.w3.org/2000/svg";
+
+  // ------------------------------------------------------------ words, in two languages
+  var STR = {
+    zh: {
+      title: "Duet",
+      promise: "唱一段，Duet 给你配上和声。",
+      pill_on: "已连接", pill_off: "未连接", pill_wait: "连接中…",
+      lang_group: "语言 / Language",
+      rec: "录音", stop: "停止", stop_play: "停止播放", connecting_btn: "连接中…",
+      idle: "按下按钮，唱一段或放一段旋律",
+      idle_off_sub: "第一次按会先连上 Duet。",
+      connecting: "正在连接 Duet…",
+      rec_now: "正在听…",
+      rec_note: "正在听… 你唱的音：{n}",
+      rec_sub: "唱完按“停止”，马上放给你听。",
+      rec_quiet: "声音太小，还听不清。靠近一点，或者开大声一点。",
+      play_both: "正在放：你的旋律 + Duet 的和声",
+      play_you: "正在放：你的旋律",
+      play_duet: "正在放：Duet 的和声",
+      play_sub: "按“停止播放”可以停下。",
+      done: "录到 {n} 个音",
+      done_sub: "按“再放一遍”再听，也可以先换个音高或速度。",
+      no_notes: "没听清。靠近一点再试一次。",
+      full: "录满了，先放给你听。",
+      hw: "Duet 的声音出了点问题。拔下 USB 线再插上，然后再试一次。",
+      busy: "Duet 正忙。稍等一下再按。",
+      no_duet: "没找到 Duet。请检查 USB 线，然后再试一次。",
+      old: "这台 Duet 需要更新后才能录音。",
+      lost: "和 Duet 的连接断了。按按钮会重新连上。",
+      server: "这台电脑上的 Duet 程序没有响应。",
+      generic: "刚才没成功。再按一次试试。",
+      retry: "再试一次",
+      hint: "也可以直接按 Duet 上的按钮：长按开始录，短按停下并播放。",
+      you: "你", duet: "Duet",
+      roll: "这一段的音符图",
+      empty1: "你唱的音会一个个画在这里，Duet 的和声用另一种颜色画在旁边。",
+      empty2: "从左到右是时间，越往上音越高。",
+      controls: "播放设置",
+      again: "再放一遍",
+      voices: "放哪些声音",
+      mel: "我的旋律", harm: "Duet 的和声",
+      keep_one: "至少留一个声音",
+      pitch: "音高", pitch_0: "原调", pitch_up: "高 {n} 个半音", pitch_down: "低 {n} 个半音",
+      speed: "速度", speed_0: "原速", speed_n: "{n}%",
+      vol: "音量",
+      key: "这首歌的调",
+      key_help: "Duet 按这个调配和声，录之前选好。"
+    },
+    en: {
+      title: "Duet",
+      promise: "Sing something. Duet adds the harmony.",
+      pill_on: "Connected", pill_off: "Not connected", pill_wait: "Connecting…",
+      lang_group: "语言 / Language",
+      rec: "Record", stop: "Stop", stop_play: "Stop", connecting_btn: "Connecting…",
+      idle: "Press the button, then sing or play a tune.",
+      idle_off_sub: "The first press connects to Duet.",
+      connecting: "Looking for Duet…",
+      rec_now: "Listening…",
+      rec_note: "Listening… you're on {n}",
+      rec_sub: "Press Stop when you're done and it plays straight back.",
+      rec_quiet: "Too quiet to hear. Move closer or turn it up.",
+      play_both: "Playing your tune with Duet's harmony",
+      play_you: "Playing your tune",
+      play_duet: "Playing Duet's harmony",
+      play_sub: "Press Stop to end it.",
+      done: "Got {n} notes",
+      done_one: "Got 1 note",
+      done_sub: "Press Play again to hear it, or try another pitch or speed first.",
+      no_notes: "Didn't catch that. Move a little closer and try again.",
+      full: "That's as long as a take can be, so here it is.",
+      hw: "Duet's sound isn't working. Unplug the USB cable, plug it back in and try again.",
+      busy: "Duet is busy. Give it a moment and press again.",
+      no_duet: "Couldn't find Duet. Check the USB cable, then try again.",
+      old: "This Duet needs an update before it can record.",
+      lost: "Lost the connection to Duet. Press the button to reconnect.",
+      server: "The Duet app on this computer isn't responding.",
+      generic: "That didn't work. Try pressing again.",
+      retry: "Try again",
+      hint: "You can also use the button on Duet: hold it to start recording, tap it to stop and play.",
+      you: "You", duet: "Duet",
+      roll: "The notes of this take",
+      empty1: "Each note you sing will appear here, with Duet's harmony in its own colour.",
+      empty2: "Time runs left to right; higher notes sit higher.",
+      controls: "Playback settings",
+      again: "Play again",
+      voices: "What to play",
+      mel: "My tune", harm: "Duet's harmony",
+      keep_one: "Keep at least one voice on",
+      pitch: "Pitch", pitch_0: "Original key", pitch_up: "{n} semitones up", pitch_down: "{n} semitones down",
+      pitch_up_one: "1 semitone up", pitch_down_one: "1 semitone down",
+      speed: "Speed", speed_0: "Original speed", speed_n: "{n}%",
+      vol: "Volume",
+      key: "Key of the song",
+      key_help: "Duet harmonises in this key. Choose it before you record."
+    }
+  };
+  // static elements: id -> key
+  var STATIC = { "t-promise": "promise", "t-hint": "hint", "t-you": "you", "t-duet": "duet", "t-empty1": "empty1",
+                 "t-empty2": "empty2", "t-again": "again", "t-mel": "mel", "t-harm": "harm", "t-pitch": "pitch",
+                 "t-speed": "speed", "t-vol": "vol", "t-key": "key", "t-key-help": "key_help", "retry": "retry" };
+  var ARIA = { "lang-group": "lang_group", "roll-svg": "roll", "controls": "controls", "voices": "voices" };
+
+  function store(get, val) {
+    try {
+      var ls = window.localStorage;
+      if (!ls) return null;
+      if (get) return ls.getItem("duet.lang");
+      ls.setItem("duet.lang", val);
+    } catch (e) { /* private window, blocked storage: the page works without it */ }
+    return null;
+  }
+  var lang = store(true) === "en" ? "en" : "zh";
+
+  function t(key, n) {
+    var d = STR[lang];
+    if (lang === "en" && n === 1 && d[key + "_one"]) key = key + "_one";
+    var s = d[key] !== undefined ? d[key] : STR.zh[key];
+    return n === undefined ? s : String(s).replace("{n}", String(n));
+  }
+
+  // ------------------------------------------------------------ test hooks (no visible UI)
+  var Q = {};
+  try {
+    String((window.location && window.location.search) || "").replace(/^\?/, "").split("&").forEach(function (kv) {
+      if (!kv) return;
+      var i = kv.indexOf("=");
+      Q[decodeURIComponent(i < 0 ? kv : kv.slice(0, i))] = i < 0 ? "" : decodeURIComponent(kv.slice(i + 1));
+    });
+  } catch (e) { Q = {}; }
+  var TARGET = Q.target === "sim-live" ? "sim-live" : "auto";
+  var FAKE = Q.fake === "1";
+  if (Q.lang === "en" || Q.lang === "zh") lang = Q.lang;   // ?lang=en opens the page in English (for recordings)
+
+  // ------------------------------------------------------------ state
+  var S = {
+    data: null,           // the last /api/live/poll (or take reply)
+    serverDown: false,
+    events: [], since: 0, session: null,
+    busy: false, connecting: false,
+    fail: null,           // a key of STR shown instead of the state line
+    pic: null, picRev: -1, picLoading: false,
+    anchor: { pos: 0, at: 0, state: 0 },
+    pollTimer: null, pollBusy: false, fastUntil: 0
+  };
+
+  function num(v) { var n = Number(v); return (v === null || v === undefined || v === "" || !isFinite(n)) ? null : n; }
+  function take() { return (S.data && S.data.take && typeof S.data.take === "object") ? S.data.take : {}; }
+  function connected() {
+    var d = S.data;
+    return !!(d && d.kind && !d.link_error && d.take_available);
+  }
+  function takeState() { return connected() ? (num(take().state) || 0) : 0; }
+
+  function api(method, path, body) {
+    var opt = { method: method, headers: {} };
+    if (body !== undefined) { opt.body = JSON.stringify(body); opt.headers["Content-Type"] = "application/json"; }
+    return fetch(path, opt).then(function (r) {
+      return r.text().then(function (txt) {
+        var data = null;
+        try { data = txt ? JSON.parse(txt) : null; } catch (e) { data = null; }
+        return { ok: r.ok && data !== null, status: r.status, data: data };
+      });
+    }, function () { return { ok: false, status: 0, data: null }; });
+  }
+
+  // ------------------------------------------------------------ the take as a picture (a pure model)
+  function playNote(m, tr) { return Math.max(0, Math.min(127, m + tr)); }
+  function playMs(ms, tp) { return Math.floor(ms * 100 / (tp || 100)); }
+  function clampTr(v) { v = Math.round(Number(v) || 0); return Math.max(-12, Math.min(12, v)); }
+  function clampTp(v) { v = Math.round(Number(v) || 100); return Math.max(50, Math.min(200, v)); }
+
+  // notes from LIVE_NOTE events: kinds 1/2 = her on/off, 3/4 = Duet's on/off. An ON with no OFF ends at "until".
+  function notesFromEvents(evs, until) {
+    var out = [], open = { you: null, duet: null };
+    evs.forEach(function (e) {
+      var k = num(e.kind), m = num(e.midi), tm = num(e.t_ms);
+      if (k === null || m === null || tm === null) return;
+      var voice = (k === 1 || k === 2) ? "you" : (k === 3 || k === 4) ? "duet" : null;
+      if (!voice) return;
+      if (k === 1 || k === 3) {
+        if (open[voice]) open[voice].t1 = tm;
+        open[voice] = { voice: voice, midi: m, t0: tm, t1: null, open: true };
+        out.push(open[voice]);
+      } else if (open[voice] && open[voice].midi === m) {
+        open[voice].t1 = tm;
+        open[voice].open = false;
+        open[voice] = null;
+      }
+    });
+    out.forEach(function (n) { if (n.t1 === null) n.t1 = Math.max(n.t0, until); });
+    return out;
+  }
+
+  function settings() {
+    return { tr: clampTr($("pitch").value), tp: clampTp($("speed").value) };
+  }
+
+  function nowPos() {
+    var a = S.anchor;
+    if (a.state === 0) return a.pos;
+    return a.pos + Math.max(0, Date.now() - a.at);
+  }
+
+  function model() {
+    var st = takeState(), tk = take(), m = { kind: "empty", notes: [], dur: 0, head: null, headKind: null };
+    var showYou = $("mel").checked, showDuet = $("harm").checked;
+    if (st === 1) {
+      var pos = nowPos();
+      m.kind = "rec";
+      m.notes = notesFromEvents(S.events.filter(function (e) { return num(e.kind) === 1 || num(e.kind) === 2; }), pos);
+      m.dur = Math.max(8000, pos + 600);
+      m.head = pos; m.headKind = "rec";
+      return m;
+    }
+    var pic = S.pic;
+    if (st === 2) { showYou = tk.melody !== false; showDuet = tk.harmony !== false; }
+    if (pic && pic.notes && pic.notes.length) {
+      var tr = st === 2 ? clampTr(tk.transpose) : settings().tr;
+      var tp = st === 2 ? clampTp(tk.tempo) : settings().tp;
+      m.kind = "take";
+      pic.notes.forEach(function (n) {
+        var a = playMs(n.on_ms, tp), b = playMs(n.off_ms, tp);
+        m.notes.push({ voice: "you", midi: playNote(n.midi, tr), t0: a, t1: b, muted: !showYou });
+        if (num(n.duet) !== null && n.duet >= 0) m.notes.push({ voice: "duet", midi: playNote(n.duet, tr), t0: a, t1: b, muted: !showDuet });
+      });
+      m.dur = Math.max(playMs(num(pic.dur_ms) || 0, tp), 1000);
+      m.tr = tr; m.tp = tp;
+    } else if (st === 2) {
+      m.kind = "heard";              // a take recorded before this page could see it: draw what is played
+      m.notes = notesFromEvents(S.events, nowPos());
+      m.dur = Math.max(num(tk.dur_ms) || 0, 1000);
+    } else {
+      return m;
+    }
+    if (st === 2) {
+      m.head = Math.min(nowPos(), m.dur); m.headKind = "play";
+      m.notes.forEach(function (n) { n.lit = !n.muted && n.t0 <= m.head && m.head < n.t1; });
+    }
+    return m;
+  }
+
+  function svg(tag, attrs, cls) {
+    var e = document.createElementNS(SVGNS, tag);
+    Object.keys(attrs).forEach(function (k) { e.setAttribute(k, String(attrs[k])); });
+    if (cls) e.setAttribute("class", cls);
+    return e;
+  }
+
+  var NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+  var BLACK = [1, 3, 6, 8, 10];
+  function noteName(m) { return NAMES[m % 12] + (Math.floor(m / 12) - 1); }
+  function mss(ms) {
+    var s = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
+    return Math.floor(s / 60) + ":" + (s % 60 < 10 ? "0" : "") + (s % 60);
+  }
+
+  function drawRoll() {
+    var m = model();
+    var root = $("roll-svg");
+    $("roll-empty").hidden = m.kind !== "empty" || m.notes.length > 0;
+    var W = Math.max(240, Math.round($("roll").clientWidth || 640));
+    var H = Math.max(140, Math.round($("roll").clientHeight || 240));
+    root.setAttribute("viewBox", "0 0 " + W + " " + H);
+    root.setAttribute("data-kind", m.kind);
+    root.setAttribute("data-notes", String(m.notes.length));
+    var kids = [];
+    if (m.kind !== "empty" || m.notes.length) {
+      var lo = 127, hi = 0;
+      m.notes.forEach(function (n) { lo = Math.min(lo, n.midi); hi = Math.max(hi, n.midi); });
+      if (!m.notes.length) { lo = 57; hi = 69; }
+      lo -= 2; hi += 2;
+      while (hi - lo < 14) { lo--; if (hi - lo < 14) hi++; }
+      var L = 34, R = 6, T = 4, B = 20;
+      var rows = hi - lo + 1, rh = (H - T - B) / rows, dur = Math.max(1, m.dur);
+      var x = function (ms) { return L + (W - L - R) * Math.max(0, Math.min(1, ms / dur)); };
+      var y = function (midi) { return T + (hi - midi) * rh; };
+      for (var p = lo; p <= hi; p++) {
+        if (BLACK.indexOf(((p % 12) + 12) % 12) >= 0) kids.push(svg("rect", { x: L, y: y(p).toFixed(1), width: W - L - R, height: rh.toFixed(1) }, "band"));
+        if (p % 12 === 0) {
+          kids.push(svg("line", { x1: L, x2: W - R, y1: (y(p) + rh).toFixed(1), y2: (y(p) + rh).toFixed(1) }, "gl gl-c"));
+          var lab = svg("text", { x: 2, y: (y(p) + rh * 0.5 + 4).toFixed(1) }, "lab");
+          lab.textContent = noteName(p);
+          kids.push(lab);
+        }
+      }
+      var step = dur <= 10000 ? 1000 : dur <= 30000 ? 5000 : dur <= 120000 ? 10000 : 30000;
+      for (var ms = 0; ms <= dur; ms += step) {
+        kids.push(svg("line", { x1: x(ms).toFixed(1), x2: x(ms).toFixed(1), y1: T, y2: H - B }, "gl"));
+        if (ms % (step * (dur / step > 8 ? 2 : 1)) === 0) {
+          var tl = svg("text", { x: (x(ms) + 2).toFixed(1), y: H - 5 }, "lab");
+          tl.textContent = mss(ms);
+          kids.push(tl);
+        }
+      }
+      var bh = Math.max(3, Math.min(rh * 0.78, 14));
+      m.notes.forEach(function (n) {
+        var x0 = x(n.t0), w = Math.max(3, x(n.t1) - x0);
+        var cls = "n n-" + n.voice + (n.muted ? " muted" : "") + (n.lit ? " lit" : "") + (n.open ? " open" : "");
+        kids.push(svg("rect", { x: x0.toFixed(1), y: (y(n.midi) + (rh - bh) / 2).toFixed(1), width: w.toFixed(1),
+                                height: bh.toFixed(1), rx: (bh / 2).toFixed(1), "data-voice": n.voice, "data-midi": n.midi,
+                                "data-t0": n.t0, "data-t1": n.t1 }, cls));
+      });
+      if (m.head !== null) {
+        kids.push(svg("line", { x1: x(m.head).toFixed(1), x2: x(m.head).toFixed(1), y1: T, y2: H - B, "data-ms": Math.round(m.head) },
+                      "ph" + (m.headKind === "rec" ? " ph-rec" : "")));
+      }
+    }
+    root.setAttribute("data-head", m.head === null ? "" : String(Math.round(m.head)));
+    root.replaceChildren.apply(root, kids);
+    $("clock").textContent = m.kind === "empty" ? "" :
+      m.head !== null && m.headKind === "play" ? mss(m.head) + " / " + mss(m.dur) :
+      m.kind === "rec" ? mss(m.head) : mss(m.dur);
+  }
+
+  // ------------------------------------------------------------ the words and the button
+  function statusFor() {
+    var st = takeState(), tk = take();
+    if (S.connecting) return { main: t("connecting"), sub: "", tone: "" };
+    if (S.serverDown) return { main: t("server"), sub: "", tone: "warn", retry: true };
+    if (S.fail) return { main: t(S.fail), sub: "", tone: "warn", retry: S.fail === "no_duet" || S.fail === "generic" };
+    var d = S.data;
+    if (d && d.kind && d.link_error) return { main: t("lost"), sub: "", tone: "warn" };
+    if (!connected()) {
+      if (d && d.kind && !d.take_available) return { main: t("old"), sub: "", tone: "warn" };
+      return { main: t("idle"), sub: t("idle_off_sub"), tone: "" };
+    }
+    if (st === 1) {
+      var her = d.now ? num(d.now.her) : null;
+      var lvl = d.state ? num(d.state.level) : null;
+      var quiet = !(her !== null && her >= 0) && lvl !== null && lvl < -44 && nowPos() > 2500;
+      return { main: her !== null && her >= 0 ? t("rec_note", noteName(her)) : t("rec_now"), sub: quiet ? t("rec_quiet") : t("rec_sub"), tone: quiet ? "warn" : "" };
+    }
+    if (st === 2) {
+      var y = tk.melody !== false, h = tk.harmony !== false;
+      return { main: y && h ? t("play_both") : y ? t("play_you") : t("play_duet"), sub: t("play_sub"), tone: "" };
+    }
+    var n = num(tk.notes) || 0;
+    switch (num(tk.result)) {
+      case 1: return { main: t("done", n), sub: t("done_sub"), tone: "" };
+      case 2: return { main: t("no_notes"), sub: "", tone: "warn" };
+      case 3: return { main: t("full"), sub: t("done_sub"), tone: "" };
+      case 4: return { main: t("busy"), sub: "", tone: "warn" };
+      case 5: case 6: return { main: t("hw"), sub: "", tone: "warn" };
+      default: return { main: t("idle"), sub: "", tone: "" };
+    }
+  }
+
+  function render() {
+    var st = takeState(), tk = take();
+    var mode = st === 1 ? "rec" : st === 2 ? "play" : "idle";
+    var b = $("rec");
+    b.setAttribute("data-mode", mode);
+    b.setAttribute("aria-busy", S.busy || S.connecting ? "true" : "false");
+    $("rec-label").textContent = S.connecting ? t("connecting_btn") : mode === "rec" ? t("stop") : mode === "play" ? t("stop_play") : t("rec");
+    $("rec-time").textContent = mode === "rec" ? mss(nowPos()) : "";
+    var s = statusFor();
+    $("status").textContent = s.main;
+    $("status").setAttribute("data-tone", s.tone);
+    $("sub").textContent = s.sub;
+    $("retry").hidden = !s.retry;
+    var on = connected();
+    var pill = $("pill");
+    pill.setAttribute("data-state", S.connecting ? "wait" : on ? "on" : "off");
+    $("pill-text").textContent = S.connecting ? t("pill_wait") : on ? t("pill_on") : t("pill_off");
+    var have = (S.pic && S.pic.notes && S.pic.notes.length > 0) || (num(tk.notes) || 0) > 0;
+    $("again").disabled = !on || st === 1 || S.busy || !have || num(tk.result) === 2;
+    var mel = $("mel"), harm = $("harm");
+    mel.disabled = mel.checked && !harm.checked;
+    harm.disabled = harm.checked && !mel.checked;
+    var keep = t("keep_one");
+    if (mel.disabled) mel.setAttribute("title", keep); else mel.removeAttribute("title");
+    if (harm.disabled) harm.setAttribute("title", keep); else harm.removeAttribute("title");
+    drawOutputs();
+    drawRoll();
+  }
+
+  function drawOutputs() {
+    var tr = clampTr($("pitch").value), tp = Math.round(Number($("speed").value) || 100);
+    $("pitch-out").textContent = tr === 0 ? t("pitch_0") : tr > 0 ? t("pitch_up", tr) : t("pitch_down", -tr);
+    $("speed-out").textContent = tp === 100 ? t("speed_0") : t("speed_n", tp);
+    $("vol-out").textContent = String(Math.round(Number($("vol").value) || 0));
+  }
+
+  function applyLang() {
+    var d = STR[lang];
+    document.title = d.title;
+    if (document.documentElement) document.documentElement.setAttribute("lang", lang === "en" ? "en" : "zh-CN");
+    Object.keys(STATIC).forEach(function (id) { $(id).textContent = d[STATIC[id]]; });
+    Object.keys(ARIA).forEach(function (id) { $(id).setAttribute("aria-label", d[ARIA[id]]); });
+    $("lang-zh").setAttribute("aria-pressed", lang === "zh" ? "true" : "false");
+    $("lang-en").setAttribute("aria-pressed", lang === "en" ? "true" : "false");
+    render();
+  }
+
+  function setLang(l) { lang = l; store(false, l); applyLang(); }
+
+  // ------------------------------------------------------------ talking to the panel
+  function accept(d, fromReply) {
+    if (!d || typeof d !== "object") return;
+    var next = num(d.next);
+    if (!fromReply && next !== null && next < S.since) { S.since = 0; S.events = []; }   // the server restarted
+    if (d.session !== undefined && d.session !== S.session) { S.session = d.session; S.events = []; }
+    if (!fromReply) {
+      (Array.isArray(d.events) ? d.events : []).forEach(function (e) {
+        if (e && typeof e.n === "number" && e.n > S.since && e.take) S.events.push(e);
+      });
+      if (S.events.length > 4000) S.events = S.events.slice(-4000);
+    }
+    if (next !== null) S.since = Math.max(S.since, next);
+    var tk = (d.take && typeof d.take === "object") ? d.take : {};
+    var st = num(tk.state) || 0;
+    S.anchor = { pos: num(tk.pos_ms) || 0, at: Date.now(), state: st };
+    S.data = d;
+    S.serverDown = false;
+    if (d.kind && d.take_available && num(d.take_rev) !== null && num(d.take_rev) !== S.picRev) loadPicture(num(d.take_rev));
+    if (!d.kind) { S.pic = null; S.picRev = -1; }
+    if (st > 0) S.fastUntil = Math.max(S.fastUntil, Date.now() + 600);
+    render();
+  }
+
+  function loadPicture(rev) {
+    if (S.picLoading) return;
+    S.picLoading = true;
+    api("GET", "/api/take/current").then(function (r) {
+      S.picLoading = false;
+      if (r.ok && r.data) {
+        S.pic = r.data.seen ? r.data : null;
+        S.picRev = num(r.data.rev) === null ? rev : num(r.data.rev);
+        render();
+      }
+    });
+  }
+
+  function wantFast() { return Date.now() < S.fastUntil || takeState() > 0; }
+
+  function schedule(ms) {
+    if (S.pollTimer !== null) clearTimeout(S.pollTimer);
+    S.pollTimer = setTimeout(poll, ms);
+  }
+
+  function poll() {
+    S.pollTimer = null;
+    if (S.pollBusy) return;
+    S.pollBusy = true;
+    api("GET", "/api/live/poll?since=" + S.since).then(function (r) {
+      S.pollBusy = false;
+      if (r.ok) accept(r.data, false);
+      else if (r.status === 0 || r.status >= 500) { S.serverDown = true; render(); }
+      if (S.pollTimer === null) schedule(wantFast() ? 120 : 1500);
+    });
+  }
+
+  function kick(ms) {
+    S.fastUntil = Math.max(S.fastUntil, Date.now() + ms);
+    if (!S.pollBusy) schedule(0);
+  }
+
+  function failFrom(r) {
+    return (r.status === 0 || r.status >= 500) ? "server" : "generic";
+  }
+
+  function takeCall(path, body) {
+    S.busy = true; S.fail = null; render();
+    return api("POST", path, body).then(function (r) {
+      S.busy = false;
+      if (r.ok && r.data) {
+        S.events = [];
+        S.session = r.data.session;
+        if (num(r.data.next) !== null) S.since = num(r.data.next);
+        accept(r.data, true);
+        kick(1500);
+        return true;
+      }
+      S.fail = failFrom(r);
+      if (S.fail === "server") { S.serverDown = true; S.fail = null; }
+      render();
+      kick(1500);
+      return false;
+    });
+  }
+
+  function startBody() {
+    var tt = settings();
+    var b = { plugin: "third_below", tonic: Math.max(0, Math.min(11, Math.round(Number($("key").value) || 0))),
+              volume: Math.round(Number($("vol").value) || 0), bpm: 120,
+              melody: !!$("mel").checked, harmony: !!$("harm").checked, transpose: tt.tr, tempo: tt.tp };
+    if (FAKE) b.fake = true;
+    return b;
+  }
+
+  function startTake() {
+    if (connected()) { takeCall("/api/take/start", startBody()); return; }
+    S.connecting = true; S.fail = null; render();
+    api("POST", "/api/link", { target: TARGET }).then(function (r) {
+      S.connecting = false;
+      var lk = r.ok && r.data ? r.data.link : null;
+      if (!lk) {
+        S.fail = (r.status === 0 || r.status >= 500) ? null : "no_duet";
+        if (r.status === 0 || r.status >= 500) S.serverDown = true;
+        render();
+        return;
+      }
+      var info = lk.info || {};
+      if (info.live !== "1" || !(Number(info.take) >= 1)) { S.fail = "old"; kick(600); render(); return; }
+      takeCall("/api/take/start", startBody());
+    });
+  }
+
+  $("rec").addEventListener("click", function () {
+    if (S.busy || S.connecting) return;
+    var st = takeState();
+    if (st === 1) takeCall("/api/take/stop", { play: true });
+    else if (st === 2) takeCall("/api/take/stop_play", {});
+    else startTake();
+  });
+  $("retry").addEventListener("click", function () {
+    if (S.busy || S.connecting) return;
+    S.fail = null; S.serverDown = false;
+    startTake();
+  });
+  $("again").addEventListener("click", function () {
+    if (S.busy) return;
+    var b = startBody();
+    takeCall("/api/take/play", { melody: b.melody, harmony: b.harmony, volume: b.volume, transpose: b.transpose, tempo: b.tempo });
+  });
+  ["mel", "harm"].forEach(function (id) {
+    $(id).addEventListener("change", function () {
+      if (!$("mel").checked && !$("harm").checked) $(id).checked = true;   // at least one voice stays on
+      render();
+    });
+  });
+  ["pitch", "speed", "vol"].forEach(function (id) {
+    $(id).addEventListener("input", render);
+    $(id).addEventListener("change", render);
+  });
+  $("key").addEventListener("change", render);
+  $("lang-zh").addEventListener("click", function () { setLang("zh"); });
+  $("lang-en").addEventListener("click", function () { setLang("en"); });
+
+  // the playhead and the recording clock move between polls
+  var raf = window.requestAnimationFrame;
+  var lastFrame = 0;
+  function frame() {
+    if (takeState() > 0 && Date.now() - lastFrame > 60) {
+      lastFrame = Date.now();
+      $("rec-time").textContent = takeState() === 1 ? mss(nowPos()) : "";
+      drawRoll();
+    }
+    raf.call(window, frame);
+  }
+  if (typeof raf === "function") raf.call(window, frame);
+  if (typeof window.addEventListener === "function") window.addEventListener("resize", drawRoll);
+
+  applyLang();
+  poll();
+})();
+</script>
+</body>
+</html>

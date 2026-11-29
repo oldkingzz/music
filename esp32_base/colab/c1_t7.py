@@ -1,0 +1,1 @@
+import subprocess; print(subprocess.run('tail -c 250 /content/duet/logs/c1_song_mcguinn.log; echo; tail -c 600 /content/duet/logs/c1_musicgen_frost.log; nvidia-smi --query-gpu=memory.used,utilization.gpu --format=csv,noheader',shell=True,capture_output=True).stdout.decode('utf-8','replace'))

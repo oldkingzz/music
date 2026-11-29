@@ -173,6 +173,16 @@ td.her { font-weight: 600; }
 .steps { margin: 4px 0 8px; padding-left: 22px; }
 .steps li { margin: 3px 0; }
 .caution { border-left: 3px solid var(--ink); padding: 4px 10px; margin: 8px 0; font-size: 14px; }
+/* 录一段: two big buttons, a big state line; everything else folded away */
+.take-buttons { display: flex; flex-wrap: wrap; gap: 10px 14px; margin: 10px 0 6px; }
+.take-buttons .ctl { flex-direction: column; align-items: flex-start; }
+.big-btn { font-size: 22px; font-weight: 700; padding: 12px 26px; border-width: 2px; border-radius: 10px; min-width: 9em; }
+.take-tt .take-tt-num { display: inline-block; min-width: 4.5em; font-weight: 700; font-variant-numeric: tabular-nums; }
+.take-state { font-size: 24px; font-weight: 700; line-height: 1.35; margin: 8px 0 4px; overflow-wrap: anywhere; }
+#sec-live .readout .big { font-size: 64px; }
+#sec-live .kb { height: 84px; }
+details { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 8px; }
+summary { cursor: pointer; font-weight: 600; color: var(--muted); }
 code { font-family: ui-monospace, Menlo, monospace; font-size: 12px; overflow-wrap: anywhere; }
 </style>
 </head>
@@ -184,6 +194,122 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 12px; overflow-wr
   <div class="small" id="disk">磁盘剩余：读取中 · 只在这台 Mac 上能打开</div>
   <div class="msg err" id="server-msg"></div>
 </header>
+
+<section id="sec-live">
+  <div class="sec-head"><h2>录一段，Duet 配上和声放给你听</h2><span class="chip lane-phrase">等一句</span></div>
+  <div class="take-buttons">
+    <span class="ctl"><button class="big-btn" id="btn-take-main">开始录</button><span class="reason" id="why-take-main"></span></span>
+    <span class="ctl"><button class="big-btn" id="btn-take-again">再放一遍</button><span class="reason" id="why-take-again"></span></span>
+  </div>
+  <div class="row take-tt">
+    <label class="ctl">移调 <input type="range" id="take-transpose" min="-12" max="12" step="1" value="0"> <span class="take-tt-num" id="take-transpose-num">0 半音</span></label>
+    <label class="ctl">速度 <input type="range" id="take-tempo" min="50" max="150" step="5" value="100"> <span class="take-tt-num" id="take-tempo-num">100%</span></label>
+    <span class="reason" id="why-take-tt"></span>
+  </div>
+  <div class="small">移调和速度只改放出来的声音（你的旋律和 Duet 的和声一起变），录下的那一段不变；按“开始录”或“再放一遍”时生效。</div>
+  <div class="take-state" id="take-state">还没连上板子。插好 USB 线，按“开始录”就会自动连上。</div>
+  <div class="small">板子上的按钮也一样：长按开始录，短按停下并回放，回放时按一下停，空闲时双击再放一遍。</div>
+  <div class="msg" id="take-msg"></div>
+
+  <div class="readouts">
+    <div class="readout her"><div class="lab">你</div><div class="big" id="live-her">—</div></div>
+    <div class="readout duet"><div class="lab">Duet</div><div class="big" id="live-duet">—</div></div>
+  </div>
+  <div class="kb" id="live-kb"></div>
+  <div class="legend"><span><span class="sw her"></span>你：板子听出来的你的音</span><span><span class="sw duet"></span>Duet：它配的音</span></div>
+  <div class="scroll">
+    <table>
+      <thead><tr><th>时间（秒）</th><th>你</th><th>Duet</th><th>备注</th></tr></thead>
+      <tbody id="live-rows"></tbody>
+    </table>
+  </div>
+  <div class="small" id="live-rows-empty">还没有音。按“开始录”。</div>
+
+  <details id="take-more">
+    <summary>设置和测试</summary>
+    <div class="row">
+      <label class="ctl">和声模型 <select id="live-plugin"></select></label>
+      <label class="ctl">调（大调） <select id="live-key"></select></label>
+      <label class="ctl">音量 <input type="range" id="live-vol" min="0" max="100" step="1" value="30"> <span id="live-vol-num">30</span></label>
+    </div>
+    <div class="row">
+      <label class="ctl"><input type="checkbox" id="take-mel" checked> 放我的旋律</label>
+      <label class="ctl"><input type="checkbox" id="take-harm" checked> 放 Duet 的和声</label>
+    </div>
+    <p class="small">这些设置在按“开始录”时生效；两个勾在按“再放一遍”时也生效。</p>
+
+    <h3>测试用（不接麦克风也能试）</h3>
+    <div class="row">
+      <span class="ctl"><button id="btn-take-fake">用假麦克风录一段（固件里的《小星星》）</button><span class="reason" id="why-take-fake"></span></span>
+    </div>
+    <p class="small">假麦克风录 8 秒（一遍《小星星》），然后自己停下来放。板子不接麦克风也能用。</p>
+
+    <h3>现场实时（还不能用在真板子上）</h3>
+    <p class="caution">真板子上喇叭的声音会被麦克风听到，板子会把自己唱的音当成你的，所以实时合唱现在还不行。下面这些只用来测试。</p>
+    <div class="state-line" id="live-state">未连接</div>
+    <div class="standin" id="live-standin" hidden>
+      <div id="live-standin-fake">现在用的是假麦克风(fake microphone)：它“听到”的是固件里做出来的一段《小星星》旋律，不是麦克风收到的声音。</div>
+      <div class="small" id="live-standin-sim" hidden>这是模拟器：它没有喇叭。“出声”在这里只数送出了多少块声音(block)，哪里都不会响。</div>
+    </div>
+    <div class="row">
+      <label class="ctl"><input type="radio" name="live-src" id="live-src-fake" value="fake" checked> 假麦克风：固件里的《小星星》，不用接线</label>
+      <label class="ctl"><input type="radio" name="live-src" id="live-src-mic" value="mic"> 真麦克风（GPIO 11/12/13）</label>
+    </div>
+    <div class="row">
+      <label class="ctl"><input type="checkbox" id="live-sing"> 板子的喇叭出声（GPIO 4/5/6）</label>
+    </div>
+    <div class="row">
+      <span class="ctl"><button id="btn-live-start">开始听</button><span class="reason" id="why-live-start"></span></span>
+      <span class="ctl"><button id="btn-live-stop">停</button><span class="reason" id="why-live-stop"></span></span>
+      <span class="ctl"><button id="btn-live-scale">喇叭测试：放一个音阶</button><span class="reason" id="why-live-scale"></span></span>
+    </div>
+    <div class="row">
+      <label class="ctl"><input type="checkbox" id="live-mac-sound"> 这台电脑也出声</label>
+      <span class="small">勾上后，你的音和 Duet 的音在这台电脑上各响一个简单的音。不勾就不响。</span>
+    </div>
+    <p class="small">在听的时候改喇叭或音量，马上生效；换麦克风、和声模型或调，会从头重新开始听。</p>
+    <div class="msg" id="live-msg"></div>
+
+    <div class="meters">
+      <div class="meter"><div>电平(level)：<span id="live-level">—</span></div><div class="bar"><div class="fill" id="live-level-bar"></div></div></div>
+      <div class="meter"><div>把握(confidence)：<span id="live-conf">—</span></div><div class="bar"><div class="fill" id="live-conf-bar"></div></div></div>
+      <div class="meter"><div>偏差(cents，音分)：<span id="live-cents">—</span></div><div class="bar"><div class="mid"></div><div class="fill" id="live-cents-bar"></div></div></div>
+    </div>
+    <div class="small" id="live-counts">听到 — 个音 · 唱了 — 个音 · 丢了 — 个事件 · 听了 — 秒</div>
+
+    <div class="row">
+      <label class="ctl">录下麦克风听到的 <input type="number" id="live-rec-sec" min="1" max="30" step="1" value="5"> 秒</label>
+      <span class="ctl"><button id="btn-live-rec">录成片段</button><span class="reason" id="why-live-rec"></span></span>
+    </div>
+    <div class="msg" id="live-rec-msg"></div>
+
+    <div class="small" id="oled-state">屏幕：未连接</div>
+
+    <h3>接线（只列这个固件用到的线）</h3>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>器件</th><th>器件上的脚</th><th>接到板子</th></tr></thead>
+        <tbody>
+          <tr><td>麦克风（I2S MEMS）</td><td>SCK</td><td>GPIO 11</td></tr>
+          <tr><td></td><td>WS</td><td>GPIO 12</td></tr>
+          <tr><td></td><td>SD</td><td>GPIO 13</td></tr>
+          <tr><td></td><td>L/R</td><td>GND</td></tr>
+          <tr><td></td><td>VDD</td><td>3V3</td></tr>
+          <tr><td></td><td>GND</td><td>GND</td></tr>
+          <tr><td>功放(amplifier，I2S)</td><td>BCLK</td><td>GPIO 4</td></tr>
+          <tr><td></td><td>LRC</td><td>GPIO 5</td></tr>
+          <tr><td></td><td>DIN</td><td>GPIO 6</td></tr>
+          <tr><td></td><td>电源</td><td>3V3（电路图上是这样画的）</td></tr>
+          <tr><td></td><td>GND</td><td>GND</td></tr>
+          <tr><td>喇叭（8 欧）</td><td>两根线</td><td>功放的 + 和 −</td></tr>
+          <tr><td>按钮</td><td>两只脚</td><td>GPIO 21 对 GND（按下 = 接通）</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="small">来源：Akshaya 的电路图和队友的三个程序，这几根线它们写的都一样。OLED 屏（GPIO 8/9）从 0.6.0 起会用来显示状态，没接屏也不影响。这个固件不碰 SD 卡（GPIO 15–18）。</p>
+    <p class="small">刷固件：第一次上传会把板子出厂的程序换掉，所以先请 Claude 把它备份下来。命令是 <code>sh tools/upload_firmware.sh duet_live --yes-upload</code>。上传前按住 BOOT，点一下 RESET，再松开 BOOT。</p>
+  </details>
+</section>
 
 <section id="sec-link">
   <h2>连接</h2>
@@ -204,98 +330,6 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 12px; overflow-wr
   <div class="msg err" id="link-msg"></div>
 </section>
 
-<section id="sec-live">
-  <div class="sec-head"><h2>现场：你唱，Duet 配和声</h2><span class="chip lane-now">马上</span></div>
-  <p class="hint">板子自己听麦克风，找出你唱的音，用和声模型配一个音，再从它的喇叭唱出来。Mac 只发指令、看结果。要用这一节，板子上要刷 duet_live，或者连“模拟器（现场版）”。</p>
-  <div class="state-line" id="live-state">未连接</div>
-  <div class="standin" id="live-standin" hidden>
-    <div id="live-standin-fake">现在用的是假麦克风(fake microphone)：它“听到”的是固件里做出来的一段《小星星》旋律，不是麦克风收到的声音。</div>
-    <div class="small" id="live-standin-sim" hidden>这是模拟器：它没有喇叭。“出声”在这里只数送出了多少块声音(block)，哪里都不会响。</div>
-  </div>
-
-  <div class="row">
-    <label class="ctl"><input type="radio" name="live-src" id="live-src-fake" value="fake" checked> 假麦克风：固件里的《小星星》，不用接线</label>
-    <label class="ctl"><input type="radio" name="live-src" id="live-src-mic" value="mic"> 真麦克风（GPIO 11/12/13）</label>
-  </div>
-  <div class="row">
-    <label class="ctl"><input type="checkbox" id="live-sing"> 板子的喇叭出声（GPIO 4/5/6）</label>
-    <label class="ctl">音量 <input type="range" id="live-vol" min="0" max="100" step="1" value="30"> <span id="live-vol-num">30</span></label>
-  </div>
-  <div class="row">
-    <label class="ctl">和声模型 <select id="live-plugin"></select></label>
-    <label class="ctl">调（大调） <select id="live-key"></select></label>
-  </div>
-  <div class="row">
-    <span class="ctl"><button id="btn-live-start">开始听</button><span class="reason" id="why-live-start"></span></span>
-    <span class="ctl"><button id="btn-live-stop">停</button><span class="reason" id="why-live-stop"></span></span>
-    <span class="ctl"><button id="btn-live-scale">喇叭测试：放一个音阶</button><span class="reason" id="why-live-scale"></span></span>
-  </div>
-  <div class="row">
-    <label class="ctl"><input type="checkbox" id="live-mac-sound"> 这台电脑也出声</label>
-    <span class="small">勾上后，你的音和 Duet 的音在这台电脑上各响一个简单的音。不勾就不响。</span>
-  </div>
-  <p class="small">在听的时候改喇叭或音量，马上生效；换麦克风、和声模型或调，会从头重新开始听。</p>
-  <div class="msg" id="live-msg"></div>
-
-  <div class="legend"><span><span class="sw her"></span>你：板子听出来的你的音</span><span><span class="sw duet"></span>Duet：它配的音</span></div>
-  <div class="readouts">
-    <div class="readout her"><div class="lab">你</div><div class="big" id="live-her">—</div></div>
-    <div class="readout duet"><div class="lab">Duet</div><div class="big" id="live-duet">—</div></div>
-  </div>
-  <div class="kb" id="live-kb"></div>
-  <div class="meters">
-    <div class="meter"><div>电平(level)：<span id="live-level">—</span></div><div class="bar"><div class="fill" id="live-level-bar"></div></div></div>
-    <div class="meter"><div>把握(confidence)：<span id="live-conf">—</span></div><div class="bar"><div class="fill" id="live-conf-bar"></div></div></div>
-    <div class="meter"><div>偏差(cents，音分)：<span id="live-cents">—</span></div><div class="bar"><div class="mid"></div><div class="fill" id="live-cents-bar"></div></div></div>
-  </div>
-  <div class="small" id="live-counts">听到 — 个音 · 唱了 — 个音 · 丢了 — 个事件 · 听了 — 秒</div>
-
-  <h3>最近 16 个音（新的在上面）</h3>
-  <div class="scroll">
-    <table>
-      <thead><tr><th>时间（秒）</th><th>你</th><th>Duet</th><th>备注</th></tr></thead>
-      <tbody id="live-rows"></tbody>
-    </table>
-  </div>
-  <div class="small" id="live-rows-empty">还没有音。按“开始听”。</div>
-
-  <div class="row">
-    <label class="ctl">录下麦克风听到的 <input type="number" id="live-rec-sec" min="1" max="30" step="1" value="5"> 秒</label>
-    <span class="ctl"><button id="btn-live-rec">录成片段</button><span class="reason" id="why-live-rec"></span></span>
-  </div>
-  <div class="msg" id="live-rec-msg"></div>
-
-  <h3>第一次这样试</h3>
-  <ol class="steps">
-    <li>先用假麦克风，喇叭关着。这一步不用接任何线。如果《小星星》的 14 个音一个个出现，每个旁边都有 Duet 配的音，说明板子和整条通路都是好的。</li>
-    <li>接好线以后，换成真麦克风，喇叭还是关着。对着麦克风唱或者哼，看“你”那一格跟不跟着变。</li>
-    <li>最后再勾上喇叭，音量先从 30 开始。</li>
-  </ol>
-  <p class="caution">注意：麦克风也听得见板子自己的喇叭。队友自己的程序在放声音的时候会停下来不听，现场合唱做不到这一点。喇叭太响的话，板子可能把自己的声音当成你的。所以喇叭要离麦克风远一点，音量一开始要小。</p>
-
-  <h3>接线（只列这个固件用到的线）</h3>
-  <div class="scroll">
-    <table>
-      <thead><tr><th>器件</th><th>器件上的脚</th><th>接到板子</th></tr></thead>
-      <tbody>
-        <tr><td>麦克风（I2S MEMS）</td><td>SCK</td><td>GPIO 11</td></tr>
-        <tr><td></td><td>WS</td><td>GPIO 12</td></tr>
-        <tr><td></td><td>SD</td><td>GPIO 13</td></tr>
-        <tr><td></td><td>L/R</td><td>GND</td></tr>
-        <tr><td></td><td>VDD</td><td>3V3</td></tr>
-        <tr><td></td><td>GND</td><td>GND</td></tr>
-        <tr><td>功放(amplifier，I2S)</td><td>BCLK</td><td>GPIO 4</td></tr>
-        <tr><td></td><td>LRC</td><td>GPIO 5</td></tr>
-        <tr><td></td><td>DIN</td><td>GPIO 6</td></tr>
-        <tr><td></td><td>电源</td><td>3V3（电路图上是这样画的）</td></tr>
-        <tr><td></td><td>GND</td><td>GND</td></tr>
-        <tr><td>喇叭（8 欧）</td><td>两根线</td><td>功放的 + 和 −</td></tr>
-      </tbody>
-    </table>
-  </div>
-  <p class="small">来源：Akshaya 的电路图和队友的三个程序，这几根线它们写的都一样。这个固件不碰 OLED 屏（GPIO 8/9）、SD 卡（GPIO 15–18）和按钮（GPIO 21）；要用这些，刷队友自己的程序。</p>
-  <p class="small">刷固件：第一次上传会把板子出厂的程序换掉，所以先请 Claude 把它备份下来。命令是 <code>sh tools/upload_firmware.sh duet_live --yes-upload</code>。上传前按住 BOOT，点一下 RESET，再松开 BOOT。</p>
-</section>
 
 <section id="sec-notes">
   <h2>音符通道</h2>
@@ -512,6 +546,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 12px; overflow-wr
   function render(s) {
     $("disk").textContent = "磁盘剩余 " + Number(s.disk_free_gb).toFixed(1) + " GB · 只在这台 Mac 上能打开";
     renderLink(s);
+    renderOled(s);
     renderPlugins(s);
     renderBoardAudio(s);
     try { renderLiveSlow(s); } catch (e) { setMsg("live-msg", "现场这一节画不出来：" + e.message, true); }
@@ -543,6 +578,24 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 12px; overflow-wr
     }
     $("link-state").textContent = line;
     setMsg("link-error", lk && lk.error ? "连接出了问题：" + lk.error : "", true);
+  }
+
+  // The status screen (INFO oled / oled_addr, firmware duet_live 0.6.0): did one answer on I2C at boot?
+  function oledText(lk) {
+    if (!lk) return "屏幕：未连接";
+    var i = lk.info || {};
+    if (i.oled === "1") {
+      var a = Number(i.oled_addr);
+      return "屏幕：已找到" + (isFinite(a) && i.oled_addr !== "" && i.oled_addr !== undefined ?
+        "（0x" + a.toString(16).toUpperCase() + "）" : "");
+    }
+    if (i.oled === "0") return "屏幕：没找到";
+    return "屏幕：这个固件不报告";
+  }
+
+  function renderOled(s) {
+    var t = oledText(s.link);
+    if (changed("oled", t)) $("oled-state").textContent = t;
   }
 
   function bytesText(v) {
@@ -817,7 +870,9 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 12px; overflow-wr
     var noLink = linked ? (s.link.error ? "连接断了，重新连一次" : "") : "先连板子或模拟器";
     if (!s) {
       ["board", "sim", "sim-live", "off", "ping", "notes", "rec", "ba-rec", "ba-play",
-       "live-start", "live-stop", "live-scale", "live-rec"].forEach(function (k) { setButton("btn-" + k, "why-" + k, "等面板读到状态"); });
+       "live-start", "live-stop", "live-scale", "live-rec", "take-main", "take-again", "take-fake"].forEach(function (k) {
+        setButton("btn-" + k, "why-" + k, "等面板读到状态");
+      });
       return;
     }
     setButton("btn-board", "why-board", (s.board_ports || []).length ? "" : "没有看到板子（USB 303A:1001）");
@@ -986,8 +1041,63 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 12px; overflow-wr
       scale_busy: !!src.scale_busy, recording: !!src.recording,
       plugin: src.plugin, tonic: num(src.tonic),
       state: (d && d.state) || {}, now: (d && d.now) || {},
-      lost: d ? num(d.lost) : null, seconds: d ? num(d.seconds) : null
+      lost: d ? num(d.lost) : null, seconds: d ? num(d.seconds) : null,
+      takeAvailable: !!lk && !!src.take_available,
+      takeTtAvailable: !!lk && !!src.take_tt_available,
+      take: (src.take && typeof src.take === "object") ? src.take : {}
     };
+  }
+
+  // ---- 录一段 (take mode): the one state line, in plain words
+  function takeState(v) { var st = num(v.take.state); return (v.takeAvailable && st !== null) ? st : 0; }
+
+  function takeStateText(v) {
+    if (!v.linked) return "还没连上板子。插好 USB 线，按“开始录”就会自动连上。";
+    if (v.linkError) return "连接断了。按“开始录”会重新连上板子。";
+    if (!v.available || !v.takeAvailable) {
+      return "连着的固件（" + (v.fw || "不知道名字") + "）还不会“录一段”。要刷 duet_live 0.4.0（见“设置和测试”最后一行）。";
+    }
+    var t = v.take, st = takeState(v);
+    var notes = num(t.notes), pos = num(t.pos_ms), dur = num(t.dur_ms);
+    if (st === 1) {
+      return "正在录：已经 " + Math.floor((pos || 0) / 1000) + " 秒，听到 " + (notes || 0) + " 个音。唱完按“停，放给我听”。";
+    }
+    if (st === 2) {
+      return "正在放：" + ((pos || 0) / 1000).toFixed(1) + " / " + ((dur || 0) / 1000).toFixed(1) + " 秒。按“停止播放”可以停下。";
+    }
+    if (v.running) return "现场实时测试正在跑。按“开始录”会先把它停下。";
+    switch (num(t.result)) {
+      case 1: return "放完了：这一段有 " + (notes || 0) + " 个音。按“再放一遍”再听，或者按“开始录”录新的。";
+      case 2: return "结果：没听到音。离麦克风近一点、唱响一点，再按“开始录”。";
+      case 3: return "结果：录满了，自动停了（最多 2000 个音）。按“再放一遍”再听。";
+      case 4: return "结果：板子正在现场实时听或出声，没有开始录。先在“设置和测试”里按“停”。";
+      case 5: return "结果：喇叭没起来（I2S）。看接线：功放 BCLK 接 GPIO 4、LRC 接 5、DIN 接 6。";
+      case 6: return "结果：麦克风没起来（I2S）。看接线：SCK 接 GPIO 11、WS 接 12、SD 接 13。";
+      default: return "空闲。按“开始录”，唱完按“停，放给我听”。";
+    }
+  }
+
+  var TAKE_MAIN = ["开始录", "停，放给我听", "停止播放"];
+
+  function drawTake(v) {
+    var line = takeStateText(v);
+    if (changed("takeState", line)) $("take-state").textContent = line;
+    var label = TAKE_MAIN[takeState(v)] || TAKE_MAIN[0];
+    if ($("btn-take-main").textContent !== label) $("btn-take-main").textContent = label;
+  }
+
+  function takeButtons() {
+    var v = liveView(), st = takeState(v);
+    var noFw = v.linked && !v.linkError && (!v.available || !v.takeAvailable) ? "这个固件还不会“录一段”" : "";
+    setButton("btn-take-main", "why-take-main", noFw);
+    var notes = num(v.take.notes);
+    setButton("btn-take-again", "why-take-again", !v.linked || v.linkError ? "还没连上板子" : noFw ||
+              (st === 1 ? "正在录" : !(notes > 0) ? "还没有录好的一段" : ""));
+    setButton("btn-take-fake", "why-take-fake", noFw || (st !== 0 ? "先等这一段录完、放完" : ""));
+    // 移调 / 速度: firmware 0.5.0 (INFO take=2). Not connected yet: usable (开始录 connects; the server checks again).
+    var noTt = v.linked && !v.linkError && !v.takeTtAvailable ? "要刷 duet_live 0.5.0 才能移调、变速" : "";
+    setButton("take-transpose", "why-take-tt", noTt);
+    setButton("take-tempo", "why-take-tt", noTt);
   }
 
   function liveStateText(v) {
@@ -1060,13 +1170,13 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 12px; overflow-wr
       if (!e) return;
       var name = e.name || noteName(e.midi);
       if (e.kind === 1) {
-        rows.push({ t: e.t_ms, her: name, duet: null, test: false });
+        rows.push({ t: e.t_ms, her: name, duet: null, test: false, take: !!e.take });
       } else if (e.kind === 3 && e.from_host) {
         rows.push({ t: e.t_ms, her: null, duet: name, test: true });
       } else if (e.kind === 3) {
         var last = rows[rows.length - 1];
         if (last && !last.test && last.duet === null && last.t === e.t_ms) last.duet = name;
-        else rows.push({ t: e.t_ms, her: null, duet: name, test: false });
+        else rows.push({ t: e.t_ms, her: null, duet: name, test: false, take: !!e.take });
       }
     });
     return rows.slice(-16).reverse();
@@ -1083,7 +1193,8 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 12px; overflow-wr
       tr.appendChild(el("td", "num", t === null ? "—" : (t / 1000).toFixed(2)));
       tr.appendChild(el("td", "her", r.her || "—"));
       tr.appendChild(el("td", "duet", r.duet || "—"));
-      tr.appendChild(el("td", null, r.test ? "喇叭测试（Mac 发的音）" : (r.her && !r.duet ? "Duet 没有配音" : "")));
+      tr.appendChild(el("td", null, r.test ? "喇叭测试（Mac 发的音）" : r.take ? (r.duet ? "回放" : "录下的音") :
+                                    (r.her && !r.duet ? "Duet 没有配音" : "")));
       tb.appendChild(tr);
     });
     $("live-rows-empty").hidden = rows.length > 0;
@@ -1108,6 +1219,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 12px; overflow-wr
   function drawLive() {
     var v = liveView();
     syncControls(v);
+    drawTake(v);
     var line = liveStateText(v);
     if (changed("liveState", line)) $("live-state").textContent = line;
 
@@ -1154,12 +1266,14 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 12px; overflow-wr
     setButton("btn-live-scale", "why-live-scale", noLive || (!$("live-sing").checked ? "先勾上“板子的喇叭出声”" :
               v.scale_busy ? "音阶正在放" : ""));
     setButton("btn-live-rec", "why-live-rec", noLive || (v.recording ? "正在录…" : !v.running ? "先按“开始听”" : ""));
+    takeButtons();
   }
 
   // ---- fast polling
   function wantFast() {
     var d = LIVE.data;
-    return Date.now() < LIVE.kickUntil || !!(d && (d.running || d.scale_busy || d.recording));
+    return Date.now() < LIVE.kickUntil ||
+      !!(d && (d.running || d.scale_busy || d.recording || (d.take && num(d.take.state) > 0)));
   }
 
   function kick(ms) {
@@ -1237,14 +1351,17 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 12px; overflow-wr
       seen.liveCtl = undefined;
     }
     var l = s.live || {};
+    if (changed("liveLinkSeen", s.link ? [s.link.kind, s.link.port] : null) && s.link && l.available) {
+      kick(5000);                              // just connected: watch closely for a while (the board's button)
+    }
     if (!s.link || !l.available) {
       LIVE.data = null;
       LIVE.events = [];                        // no stale rows from an earlier link
       seen.liveCtl = undefined;                // after a reconnect the controls follow the server again
       stopFast();
       macSilence();
-    } else if (l.running || l.scale_busy || l.recording) {
-      kick(600);
+    } else if (l.running || l.scale_busy || l.recording || (l.take && num(l.take.state) > 0)) {
+      kick(600);                               // also a take the board's button started
     }
     drawLive();
   }
@@ -1420,6 +1537,60 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 12px; overflow-wr
   function onModelChange() { if (liveView().running) liveStart(); }
   $("live-plugin").addEventListener("change", onModelChange);
   $("live-key").addEventListener("change", onModelChange);
+
+  // ---- 录一段: the two big buttons and the fake-microphone take
+  function transposeText(n) { return (n > 0 ? "+" + n : String(n)) + " 半音"; }
+  function takeTt() {             // the two sliders; a firmware before 0.5.0 (sliders off) plays as recorded
+    var tr = Number($("take-transpose").value), tp = Number($("take-tempo").value);
+    if ($("take-transpose").disabled || !isFinite(tr)) tr = 0;
+    if ($("take-tempo").disabled || !isFinite(tp)) tp = 100;
+    return { transpose: tr, tempo: tp };
+  }
+  function drawTt() {
+    $("take-transpose-num").textContent = transposeText(Number($("take-transpose").value) || 0);
+    $("take-tempo-num").textContent = String(Number($("take-tempo").value) || 100) + "%";
+  }
+  ["take-transpose", "take-tempo"].forEach(function (id) {
+    $(id).addEventListener("input", drawTt);
+    $(id).addEventListener("change", drawTt);
+  });
+  drawTt();
+
+  function takeBody(extra) {
+    var b = liveBody(), tt = takeTt();
+    var out = { plugin: b.plugin, tonic: b.tonic, volume: b.volume, bpm: 120,
+                melody: !!$("take-mel").checked, harmony: !!$("take-harm").checked,
+                transpose: tt.transpose, tempo: tt.tempo };
+    Object.keys(extra || {}).forEach(function (k) { out[k] = extra[k]; });
+    return out;
+  }
+
+  function takeAct(btnId, path, body) {
+    macSilence();
+    act(btnId, "take-msg", "POST", path, body, function (d) {
+      LIVE.events = [];
+      LIVE.session = d.session;
+      if (num(d.next) !== null) LIVE.since = num(d.next);
+      seen.liveRows = undefined;
+      acceptData(d);
+      kick(1500);
+    });
+  }
+
+  $("btn-take-main").addEventListener("click", function () {
+    var st = takeState(liveView());
+    if (st === 1) takeAct("btn-take-main", "/api/take/stop", { play: true });
+    else if (st === 2) takeAct("btn-take-main", "/api/take/stop_play", {});
+    else takeAct("btn-take-main", "/api/take/start", takeBody());
+  });
+  $("btn-take-again").addEventListener("click", function () {
+    var b = takeBody();
+    takeAct("btn-take-again", "/api/take/play", { melody: b.melody, harmony: b.harmony, volume: b.volume,
+                                                  transpose: b.transpose, tempo: b.tempo });
+  });
+  $("btn-take-fake").addEventListener("click", function () {
+    takeAct("btn-take-fake", "/api/take/start", takeBody({ fake: true, auto_stop_s: 8.03 }));
+  });
 
   drawLive();
   updateButtons();

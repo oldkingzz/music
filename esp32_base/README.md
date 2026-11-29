@@ -15,10 +15,11 @@ State on 2026-11-22: all checks pass against the Mac simulator. Nothing has run 
   `duet_live`.** It runs the whole duet on the board: microphone → pitch tracker → her notes → harmony plug-in →
   Duet's notes → synth → speaker, and sends every note to the Mac. The pitch tracker is Christine's
   (`quantization_code_3`, branch `Christine`) and the synth is Xinrui's (`quantization_code_4`, branch `SIgrid`),
-  both lifted into `DuetCore` with their constants and arithmetic unchanged. It drives no pin at boot: the
-  microphone and the speaker start only when the Mac asks. It also has a built-in fake microphone ("Twinkle
+  both lifted into `DuetCore` with their constants and arithmetic unchanged. It drives no audio pin at boot (from
+  0.6.0 it probes I2C on GPIO 8 / 9 for the optional screen): the microphone and the speaker start only when the Mac asks. It also has a built-in fake microphone ("Twinkle
   Twinkle" at 16 kHz), chosen from the Mac at run time, so a bare board with nothing wired runs the whole chain.
-  It does not use the OLED, the SD card, the button or Wi-Fi; for those, flash the teammates' own sketch.
+  It also has take mode (record with the button on GPIO 21, hear it back with harmony) and, from 0.6.0, an
+  optional status screen (below). It does not use the SD card or Wi-Fi; for those, flash the teammates' own sketch.
 - **Sketch 2, `duet_base_audio`, is NOT for the team's board.** Its `i2s` variant uses the older pin map from
   `duet_v0/docs/PLAN.md` (PCM1808 ADC on GPIO 4/5/6/7, amplifier on 15/39/40/41, servo on 13), which collides with
   the team's wiring. Its default build is stand-in audio: a stand-in microphone sends a known melody at 24 kHz
@@ -35,7 +36,7 @@ sh tools/build_firmware.sh duet_live            # sketch 3, the team's wiring; c
 sh tools/build_firmware.sh duet_base            # sketch 1, compile only
 sh tools/build_firmware.sh duet_base_audio      # sketch 2 with STAND-IN audio (no hardware, drives no pin)
 sh tools/build_firmware.sh duet_base_audio i2s  # sketch 2 for the older PLAN.md hardware (not the team's board)
-sh tools/run_panel.sh                   # local panel at http://127.0.0.1:8765 (opens nothing by itself)
+sh tools/run_panel.sh                   # local panel at http://127.0.0.1:8765 (opens nothing by itself); developer panel at /dev
 $PY host/checks/check_live.py --target sim-live       # the live chain in the simulator
 
 # With the board, and only after the owner says so:
@@ -60,3 +61,19 @@ In the panel: connect, then use the section "现场" (live). Start with the fake
 | `host/checks/`, `host/tests/` | checks that run against the simulator or the board; unit tests |
 | `testdata/` | 527 songs, 46,310 notes with the Python reference answers |
 | `tools/` | build, upload, run panel, run all checks |
+
+**Status screen and the libraries `duet_live` needs (firmware 0.6.0)**
+
+`duet_live` shows its state on the team's 128 x 64 SSD1306 OLED (I2C, SDA GPIO 8, SCL GPIO 9, address 0x3C or
+0x3D): idle, recording (time, the note heard), playing (time, both notes, transpose / tempo), a take ready, live.
+The screen is optional. At boot the sketch probes the two addresses; if nothing answers it makes no display call
+and starts no screen task, and the rest runs as before. INFO says `oled=0`, or `oled=1;oled_addr=60` (decimal);
+the panel shows it in "设置和测试". What is drawn is decided in `DuetCore/src/duet_screen.h` (tested on the Mac);
+only the drawing is in the sketch. To build `duet_live`, these Arduino libraries must be installed (they are in
+`~/work/tools/arduino/user/libraries`):
+
+| Library | Version |
+|---|---|
+| Adafruit SSD1306 | 2.5.17 |
+| Adafruit GFX Library | 1.12.6 |
+| Adafruit BusIO | 1.17.4 |

@@ -8,3 +8,8 @@ firmware/host_tests/build/
 __pycache__/
 *.pyc
 .DS_Store
+# Product build (PRODUCT_CONTRACT.md): audio and bundles stay on this Mac; product state and logs are local.
+# runs/product_progress/ is NOT ignored.
+songs/
+runs/product_*.json
+runs/product_*.log

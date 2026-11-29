@@ -1,0 +1,2 @@
+import subprocess
+r = subprocess.run('cd /content/duet/seed-vc && find checkpoints -name "*.pth" -o -name "*.yml" | head; du -sh checkpoints; grep -B3 -A3 "shape mismatch" modules/commons.py | head -30; grep -n "shape mismatch" /content/duet/logs/selftest.log | cut -c1-200; grep -n -B2 "shape mismatch" /content/duet/logs/selftest.log | cut -c1-120', shell=True, capture_output=True, text=True); print(r.stdout[-5000:], r.stderr[-1500:])

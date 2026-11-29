@@ -452,7 +452,7 @@ static void test_live_protocol() {
   uint16_t lo, hi;
   CHECK(len_range(T_MIC_AUDIO, &lo, &hi) && lo == 480 && hi == 480);
   CHECK(len_range(T_AUDIO_STATS, &lo, &hi) && lo == 48 && hi == 48);
-  CHECK(!len_range(0x1A, nullptr, nullptr) && !len_range(0x2B, nullptr, nullptr));
+  CHECK(!len_range(0x3F, nullptr, nullptr) && !len_range(0x7F, nullptr, nullptr));  // 0x1A..0x1F, 0x2B..0x2D: take mode, 0.7.0 (test_take)
 
   uint8_t b[LIVE_STATE_LEN];
   LiveCtrl c{LC_LISTEN | LC_FAKE, 77, 0}, c2;
@@ -813,23 +813,26 @@ static size_t info_fn(char* buf, size_t cap, void*) {
   if (g_info_mode == 0) {  // the longest possible values
     f = LiveInfoFacts{"ESP32-S3-WROOM-1-N16R8xx", 4294967295u, 4294967295u, 4294967295u, 4294967295u, 4294967295u,
                       4294967295u, -2147483647 - 1, 4294967295u, 4294967295u, 4294967295u, 4294967295u,
-                      {-128, -128, -128}, {-128, -128, -128}};
-  } else {  // what the board will say (ESP32-S3 N16R8, GPIO48 LED)
+                      {-128, -128, -128}, {-128, -128, -128}, 127, "bors", 192000u};
+  } else {  // what the board will say (ESP32-S3 N16R8, GPIO48 LED); mode 2 with the status screen at 0x3C (0.6.0);
+            // mode 3 = mode 2 plus the speaker stream of stage 2 (cap bors, spk_fs 22050)
     f = LiveInfoFacts{"ESP32-S3", 2, 240, 16777216, 8388608, 8300000, 280000, 48, 0, 86400000,
-                      16000, 22050, {11, 12, 13}, {4, 5, 6}};
+                      16000, 22050, {11, 12, 13}, {4, 5, 6}, g_info_mode >= 2 ? 0x3C : 0,
+                      g_info_mode == 3 ? "bors" : DUET_LIVE_CAP, STREAM_FS};
   }
   return live_info(buf, cap, f);
 }
 static void test_info() {
-  for (g_info_mode = 0; g_info_mode < 2; ++g_info_mode) {
+  for (g_info_mode = 0; g_info_mode < 4; ++g_info_mode) {
     Rig r;
-    r.e.begin(Rig::sink, Rig::micros, info_fn, &r, "duet_live", "0.3.0");
+    r.e.begin(Rig::sink, Rig::micros, info_fn, &r, "duet_live", g_info_mode == 3 ? "0.7.0" : DUET_LIVE_VERSION);
     r.send(T_HELLO, 3, {});
     std::vector<Got> info = r.take(T_INFO);
     CHECK(info.size() == 1);
     if (info.empty()) continue;
     std::string text(info[0].payload.begin(), info[0].payload.end());
-    if (g_dump) printf("INFO (%s, %zu bytes): %s\n", g_info_mode ? "typical" : "longest", text.size(), text.c_str());
+    static const char* const NAMES[] = {"longest", "typical", "typical, screen", "typical, screen, stage 2"};
+    if (g_dump) printf("INFO (%s, %zu bytes): %s\n", NAMES[g_info_mode], text.size(), text.c_str());
     CHECK(text.size() <= MAX_TEXT);
     // every field is whole key=value; the keys the checks need are all there
     bool whole = true;
@@ -846,15 +849,74 @@ static void test_info() {
     }
     CHECK(whole);
     for (const char* k : {"fw", "ver", "proto", "plugins", "flash", "psram", "live", "mic_rate", "spk_rate",
-                          "mic_pins", "spk_pins"})
+                          "mic_pins", "spk_pins", "take", "oled", "cap"})
       CHECK(std::find(keys.begin(), keys.end(), std::string(k)) != keys.end());
-    if (g_info_mode == 1) {
-      CHECK(text.find("fw=duet_live;ver=0.3.0;proto=2;plugins=echo,third_below;flash=16777216;psram=8388608;live=1;"
+    const auto has = [&](const char* k) { return std::find(keys.begin(), keys.end(), std::string(k)) != keys.end(); };
+    if (g_info_mode == 0) CHECK(text.find(";take=2;oled=1;oled_addr=127;cap=bors;spk_fs=192000") != std::string::npos);
+    if (g_info_mode >= 1) {
+      CHECK(text.find(std::string("fw=duet_live;ver=") + (g_info_mode == 3 ? "0.7.0" : DUET_LIVE_VERSION) +
+                      ";proto=2;plugins=echo,third_below;flash=16777216;psram=8388608;live=1;"
                       "mic_rate=16000;spk_rate=22050;mic_pins=11/12/13;spk_pins=4/5/6;") == 0);
-      for (const char* k : {"chip", "rev", "cpu_mhz", "heap_free", "rgb_gpio", "tx_dropped"})
-        CHECK(std::find(keys.begin(), keys.end(), std::string(k)) != keys.end());
+    }
+    // 0.7.0: cap (and spk_fs in stage 2) are in the head, after oled; the board's tail loses what no longer fits,
+    // in order of need: chip / rev / cpu_mhz first in, then heap_free;rgb_gpio, tx_dropped, psram_free, uptime_ms
+    if (g_info_mode == 1) {
+      // stage 2 (0.7.0): cap=bors;spk_fs=22050 (stage 1 had cap=bor and no spk_fs)
+      CHECK(text.find(";spk_pins=4/5/6;take=2;oled=0;cap=bors;spk_fs=22050;chip=ESP32-S3;") != std::string::npos &&
+            !has("oled_addr"));
+      for (const char* k : {"chip", "rev", "cpu_mhz"}) CHECK(has(k));
+    }
+    if (g_info_mode == 2) {
+      CHECK(text.find(";spk_pins=4/5/6;take=2;oled=1;oled_addr=60;cap=bors;spk_fs=22050;") != std::string::npos);
+    }
+    if (g_info_mode == 3) CHECK(text.find(";oled=1;oled_addr=60;cap=bors;spk_fs=22050") != std::string::npos);
+    if (g_dump) {
+      printf("  left out:");
+      for (const char* k : {"chip", "rev", "cpu_mhz", "heap_free", "rgb_gpio", "tx_dropped", "psram_free", "uptime_ms"})
+        if (!has(k)) printf(" %s", k);
+      printf("\n");
     }
   }
+}
+
+// The live guard (LIVE_CTRL byte 3): with guard N a real-microphone note quieter than -N dB is not reported and not
+// answered; louder notes and guard 0 behave as before. 440 Hz at -42 dB (the measured speaker leak) and at -20 dB.
+static int guard_run(uint8_t guard, int* offs, int* sung) {
+  Rig r;
+  r.config(H_THIRD_BELOW, 0);
+  r.send(T_LIVE_CTRL, 0, {LC_LISTEN | LC_SING, 20, 0, guard});
+  r.got.clear();
+  int32_t raw[PT_HOP];
+  uint32_t n = 0;
+  const float amps[4] = {0.0112f, 0.0f, 0.1414f, 0.0f};  // peak, full scale: -42 dB rms, silence, -20 dB rms, silence
+  for (int seg = 0; seg < 4; ++seg)
+    for (int k = 0; k < 60; ++k) {
+      for (int i = 0; i < PT_HOP; ++i, ++n)
+        raw[i] = (int32_t)(amps[seg] * 2147483000.0f * sinf(2.0f * 3.14159265f * 440.0f * (float)n / 16000.0f));
+      r.ch.hop_raw(raw);
+    }
+  int ons = 0;
+  *offs = *sung = 0;
+  for (const Got& g : r.take(T_LIVE_NOTE)) {
+    LiveNote ln;
+    if (!parse_live_note(g.payload.data(), (uint16_t)g.payload.size(), &ln)) continue;
+    if (ln.kind == LN_HEARD_ON && ln.midi == 69) ++ons;
+    if (ln.kind == LN_HEARD_OFF) ++*offs;
+    if (ln.kind == LN_SUNG_ON) ++*sung;
+  }
+  return ons;
+}
+static void test_guard() {
+  int offs = 0, sung = 0;
+  CHECK(guard_run(0, &offs, &sung) == 2 && offs == 2 && sung == 2);   // 0.7.0: both notes heard and answered
+  CHECK(guard_run(35, &offs, &sung) == 1 && offs == 1 && sung == 1);  // the quiet one is dropped whole
+  CHECK(guard_run(50, &offs, &sung) == 2 && offs == 2);               // a gate below both changes nothing
+  CHECK(guard_run(10, &offs, &sung) == 0 && offs == 0 && sung == 0);  // a gate above both: silence, no stray OFF
+  LiveCtrl c{LC_LISTEN, 20, 120}, c2;
+  c.guard = 35;
+  uint8_t p[LIVE_CTRL_LEN];
+  pack_live_ctrl(c, p);
+  CHECK(parse_live_ctrl(p, LIVE_CTRL_LEN, &c2) && c2.guard == 35 && p[3] == 35);
 }
 
 int main(int argc, char** argv) {
@@ -869,6 +931,7 @@ int main(int argc, char** argv) {
   test_live_protocol();
   test_chain();
   test_info();
+  test_guard();
   printf("live tests: %d checks, %d failed\n", g_checks, g_fail);
   return g_fail ? 1 : 0;
 }

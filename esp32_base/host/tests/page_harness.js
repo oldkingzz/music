@@ -47,7 +47,7 @@ TAGS.forEach(t => { if (t.attrs.id !== undefined) { if (IDS[t.attrs.id]) check("
   for (const m of SCRIPT.matchAll(/act\("([^"]+)", "([^"]+)"/g)) { used.add(m[1]); used.add(m[2]); }
   // ids built by concatenation in the script
   ["board", "sim", "sim-live", "off", "ping", "notes", "rec", "ba-rec", "ba-play", "live-start", "live-stop", "live-scale",
-   "live-rec"].forEach(k => { used.add("btn-" + k); used.add("why-" + k); });
+   "live-rec", "take-main", "take-again", "take-fake"].forEach(k => { used.add("btn-" + k); used.add("why-" + k); });
   ["live-level", "live-conf", "live-cents"].forEach(k => { used.add(k); used.add(k + "-bar"); });
   const missing = [...used].filter(id => !IDS[id]);
   check("every id the script looks up exists in the HTML (" + used.size + " ids)", missing.length === 0, missing);
@@ -61,9 +61,34 @@ TAGS.forEach(t => { if (t.attrs.id !== undefined) { if (IDS[t.attrs.id]) check("
   check("AudioContext is created only inside the tick handler",
         (SCRIPT.match(/new AC\(/g) || []).length === 1 &&
         SCRIPT.indexOf("new AC(") > SCRIPT.indexOf('$("live-mac-sound").addEventListener("change"'));
-  check("the live section has the 马上 chip", /<section id="sec-live">[\s\S]*?class="chip lane-now">马上</.test(BODY));
-  check("sec-live comes right after sec-link", BODY.indexOf('id="sec-live"') > BODY.indexOf('id="sec-link"') &&
-        BODY.indexOf('id="sec-live"') < BODY.indexOf('id="sec-notes"'));
+  check("the take section has the 等一句 chip", /<section id="sec-live">[\s\S]*?class="chip lane-phrase">等一句</.test(BODY));
+  check("sec-live is the first section, above 连接", BODY.indexOf('<section id="sec-live"') >= 0 &&
+        BODY.indexOf('<section id="sec-live"') < BODY.indexOf("<section".concat(' id="sec-link"')) &&
+        BODY.indexOf("<section") === BODY.indexOf('<section id="sec-live"'));
+  const sec = BODY.slice(BODY.indexOf('<section id="sec-live"'), BODY.indexOf("</section>", BODY.indexOf('<section id="sec-live"')));
+  const outside = sec.replace(/<details[\s\S]*?<\/details>/g, "");
+  const visibleButtons = (outside.match(/<button\b/g) || []).length;
+  check("the take section shows exactly two buttons outside 设置和测试", visibleButtons === 2, visibleButtons);
+  check("they are 开始录 and 再放一遍", /id="btn-take-main">开始录</.test(outside) && /id="btn-take-again">再放一遍</.test(outside));
+  check("everything else is in ONE <details> titled 设置和测试", (sec.match(/<details\b/g) || []).length === 1 &&
+        /<summary>设置和测试<\/summary>/.test(sec));
+  check("the state line, readouts, keyboard and table are outside <details>",
+        ["take-state", "live-her", "live-duet", "live-kb", "live-rows"].every(id => outside.includes('id="' + id + '"')));
+  check("meters, real-time controls, wiring are inside <details>",
+        ["live-level", "btn-live-start", "btn-take-fake", "live-plugin", "take-mel", "take-harm"].every(id => !outside.includes('id="' + id + '"') && sec.includes('id="' + id + '"')) &&
+        sec.includes("GPIO 21 对 GND"));
+  check("both voice boxes start ticked", "checked" in a("take-mel") && "checked" in a("take-harm"));
+  // 移调 / 速度 (0.5.0): two sliders, visible (outside 设置和测试), with their values shown, no new button
+  check("移调 slider: -12..+12, step 1, starts at 0, shows 0 半音", a("take-transpose").type === "range" &&
+        a("take-transpose").min === "-12" && a("take-transpose").max === "12" && a("take-transpose").step === "1" &&
+        a("take-transpose").value === "0" && /id="take-transpose-num">0 半音</.test(BODY), a("take-transpose"));
+  check("速度 slider: 50..150 %, step 5, starts at 100, shows 100%", a("take-tempo").type === "range" &&
+        a("take-tempo").min === "50" && a("take-tempo").max === "150" && a("take-tempo").step === "5" &&
+        a("take-tempo").value === "100" && /id="take-tempo-num">100%</.test(BODY), a("take-tempo"));
+  check("both sliders and their labels are outside <details>, below the two buttons",
+        ["take-transpose", "take-tempo", "take-transpose-num", "take-tempo-num", "why-take-tt"].every(id => outside.includes('id="' + id + '"')) &&
+        /<label class="ctl">移调 <input/.test(outside) && /<label class="ctl">速度 <input/.test(outside) &&
+        outside.indexOf('id="take-transpose"') > outside.indexOf('id="btn-take-again"'));
   const ALLOWED = ["#F6F3EC", "#1E1C19", "#6B665D", "#D6D0C3", "#FBF9F4", "#A8261B", "#2456C9", "#D9600F", "#1C6F5A",
                    "#1B1A17", "#ECE7DC", "#A39D91", "#3D3A34", "#232220", "#F08A7E", "#7C9DF2", "#F29552", "#4DBA98"];
   const extraColours = [...HTML.matchAll(/#[0-9A-Fa-f]{6}\b/g)].map(m => m[0].toUpperCase()).filter(c => !ALLOWED.includes(c));
@@ -391,7 +416,16 @@ async function main() {
           p.$("btn-live-scale").disabled && p.text("why-live-scale").includes("喇叭出声"), p.text("why-live-scale"));
     check("live idle: 录成片段 disabled until listening", p.$("btn-live-rec").disabled && p.text("why-live-rec").includes("开始听"));
     check("live idle: simulator note shown", !p.$("live-standin-sim").hidden && !p.$("live-standin-fake").hidden);
-    check("live idle: no fast polling while idle", p.pollCalls() === 0, p.pollCalls());
+    await p.advance(3000);                     // past the 5 s of close watching after connecting
+    const nIdle = p.pollCalls();
+    await p.advance(3000);
+    check("live idle: fast polling only for the first 5 s after connecting, then not while idle",
+          nIdle > 0 && p.pollCalls() === nIdle, [nIdle, p.pollCalls()]);
+    check("live idle: take state line says 空闲", p.text("take-state").startsWith("空闲"), p.text("take-state"));
+    check("live idle: big button 开始录 enabled, 再放一遍 disabled (no take yet)",
+          p.text("btn-take-main") === "开始录" && !p.$("btn-take-main").disabled &&
+          p.$("btn-take-again").disabled && p.text("why-take-again").includes("还没有录好的一段"),
+          [p.text("btn-take-main"), p.text("why-take-again")]);
     check("live idle: plug-in select filled, third_below chosen", p.$("live-plugin").value === "third_below", p.$("live-plugin").value);
     check("live idle: key select C", p.$("live-key").value === "0");
 
@@ -571,6 +605,222 @@ async function main() {
     p.start(); await p.advance(3000);
     common("server gone", p);
     check("server gone: the page says the server does not answer", p.text("server-msg").includes("面板服务没有回应"), p.text("server-msg"));
+  }
+
+  // 10. 录一段 when not connected: the big button connects by itself (server side); its body has the defaults
+  {
+    const routes = routesFor({ state: S.none.state, poll: S.none.poll });
+    let body = null;
+    routes["POST /api/take/start"] = b => { body = b; return { json: S.take_start_reply }; };
+    const p = makePage(routes);
+    p.start(); await p.advance(2000);
+    check("take, not connected: state line says plug in and press 开始录",
+          p.text("take-state").includes("还没连上板子") && p.text("take-state").includes("开始录"), p.text("take-state"));
+    check("take, not connected: 开始录 enabled, 再放一遍 disabled with a reason",
+          !p.$("btn-take-main").disabled && p.$("btn-take-again").disabled && p.text("why-take-again").length > 0);
+    check("take, not connected: the sliders can be set (开始录 connects first)",
+          !p.$("take-transpose").disabled && !p.$("take-tempo").disabled && p.text("why-take-tt") === "");
+    p.clickId("btn-take-main"); await p.advance(50);
+    check("take, not connected: 开始录 sends the defaults (third_below, C, volume 30, both voices, real microphone)",
+          !!body && JSON.stringify(body) === JSON.stringify({ plugin: "third_below", tonic: 0, volume: 30, bpm: 120, melody: true, harmony: true,
+                                                              transpose: 0, tempo: 100 }),
+          body);
+    common("take not connected", p);
+  }
+
+  // 11. recording -> stop: label, state line, fast poll, the request
+  {
+    const routes = routesFor({ state: S.take_recording.state, poll: S.take_recording.poll });
+    let stopBody = null;
+    routes["POST /api/take/stop"] = b => { stopBody = b; return { json: S.take_playing.poll }; };
+    const p = makePage(routes);
+    p.start(); await p.advance(2000);
+    const t = p.text("take-state");
+    check("take recording: label 停，放给我听", p.text("btn-take-main") === "停，放给我听", p.text("btn-take-main"));
+    check("take recording: state line 正在录：已经 N 秒，听到 M 个音", /^正在录：已经 \d+ 秒，听到 \d+ 个音。/.test(t), t);
+    check("take recording: 再放一遍 disabled because it records", p.$("btn-take-again").disabled && p.text("why-take-again") === "正在录");
+    check("take recording: fast polling runs", p.pollCalls() >= 10, p.pollCalls());
+    check("take recording: her notes in the table", p.$("live-rows").children.length > 0 &&
+          p.$("live-rows").children[0].children[3].textContent === "录下的音", p.$("live-rows").children.length);
+    p.clickId("btn-take-main"); await p.advance(100);
+    check("take recording: the button sends /api/take/stop {play: true}", !!stopBody && stopBody.play === true, stopBody);
+    common("take recording", p);
+  }
+
+  // 12. playing -> stop playback
+  {
+    const routes = routesFor({ state: S.take_playing.state, poll: S.take_playing.poll });
+    let stopped = false;
+    routes["POST /api/take/stop_play"] = () => { stopped = true; return { json: S.take_done.poll }; };
+    const p = makePage(routes);
+    p.start(); await p.advance(2000);
+    const pl = S.take_playing.poll;
+    check("take playing: label 停止播放", p.text("btn-take-main") === "停止播放", p.text("btn-take-main"));
+    check("take playing: state line 正在放：x / y 秒", /^正在放：\d+\.\d \/ \d+\.\d 秒/.test(p.text("take-state")), p.text("take-state"));
+    check("take playing: 你 and Duet show both voices", p.text("live-her") === noteText(pl.now.her_name) &&
+          p.text("live-duet") === noteText(pl.now.duet_name) && p.text("live-duet") !== "—", [p.text("live-her"), p.text("live-duet")]);
+    const rows = p.$("live-rows").children;
+    check("take playing: table rows carry both voices", rows.length > 0 && rows.some(r => r.children[1].textContent !== "—" &&
+          r.children[2].textContent !== "—" && r.children[3].textContent === "回放"), rows.map(r => r.textContent));
+    p.clickId("btn-take-main"); await p.advance(100);
+    check("take playing: the button sends /api/take/stop_play", stopped);
+    common("take playing", p);
+  }
+
+  // 13. done: 11 notes, 再放一遍 sends play with the two boxes; untick harmony first
+  {
+    const routes = routesFor({ state: S.take_done.state, poll: S.take_done.poll });
+    let playBody = null;
+    routes["POST /api/take/play"] = b => { playBody = b; return { json: S.take_playing.poll }; };
+    const p = makePage(routes);
+    p.start(); await p.advance(2000);
+    check("take done: state line 放完了：这一段有 11 个音", p.text("take-state").startsWith("放完了：这一段有 11 个音"), p.text("take-state"));
+    check("take done: label back to 开始录, 再放一遍 enabled", p.text("btn-take-main") === "开始录" && !p.$("btn-take-again").disabled,
+          p.text("why-take-again"));
+    p.clickId("take-harm"); await p.advance(20);
+    p.clickId("btn-take-again"); await p.advance(100);
+    check("take done: 再放一遍 sends play {melody: true, harmony: false, volume: 30, transpose: 0, tempo: 100}",
+          !!playBody && JSON.stringify(playBody) === JSON.stringify({ melody: true, harmony: false, volume: 30, transpose: 0, tempo: 100 }),
+          playBody);
+    check("take done (firmware 0.5.0): the sliders are on", !p.$("take-transpose").disabled && !p.$("take-tempo").disabled &&
+          p.text("why-take-tt") === "");
+    // move the sliders: the shown values follow; 再放一遍 sends them, then 开始录 too
+    p.$("take-transpose").value = "-5"; p.$("take-transpose").dispatch("input");
+    p.$("take-tempo").value = "75"; p.$("take-tempo").dispatch("input");
+    check("take done: the sliders show -5 半音 and 75%", p.text("take-transpose-num") === "-5 半音" && p.text("take-tempo-num") === "75%",
+          [p.text("take-transpose-num"), p.text("take-tempo-num")]);
+    p.$("take-transpose").value = "3"; p.$("take-transpose").dispatch("change");
+    check("take done: +3 半音 after a change event", p.text("take-transpose-num") === "+3 半音", p.text("take-transpose-num"));
+    playBody = null;
+    await p.advance(2000);
+    p.clickId("btn-take-again"); await p.advance(100);
+    check("take done: 再放一遍 sends transpose 3, tempo 75",
+          !!playBody && playBody.transpose === 3 && playBody.tempo === 75 && playBody.harmony === false, playBody);
+    common("take done", p);
+  }
+
+  // 14. a take the board's button started: no click on the page, the slow poll sees it and the fast poll starts
+  {
+    const routes = routesFor({ state: S.live_idle.state, poll: S.live_idle.poll });
+    const p = makePage(routes);
+    p.start(); await p.advance(8000);           // past the watching after connecting: no fast polling now
+    const n0 = p.pollCalls();
+    await p.advance(2000);
+    check("button: no fast polling before the press", p.pollCalls() === n0, [n0, p.pollCalls()]);
+    routes["GET /api/state"] = { json: S.button_recording.state };
+    routes["GET /api/live/poll"] = { json: S.button_recording.poll };
+    await p.advance(3000);
+    check("button: the page shows 正在录 without any click", p.text("take-state").startsWith("正在录"), p.text("take-state"));
+    check("button: the big button now says 停，放给我听", p.text("btn-take-main") === "停，放给我听", p.text("btn-take-main"));
+    check("button: fast polling switched on", p.pollCalls() >= n0 + 10, [n0, p.pollCalls()]);
+    check("button: the page sent no take request", !p.calls.some(c => c.path.startsWith("/api/take/")));
+    common("button take", p);
+  }
+
+  // 15. the fake-microphone take in 设置和测试
+  {
+    const routes = routesFor({ state: S.live_idle.state, poll: S.live_idle.poll });
+    let body = null;
+    routes["POST /api/take/start"] = b => { body = b; return { json: S.take_start_reply }; };
+    const p = makePage(routes);
+    p.start(); await p.advance(2000);
+    p.clickId("btn-take-fake"); await p.advance(100);
+    check("fake take: sends start {fake: true, auto_stop_s: 8.03} with the defaults",
+          !!body && body.fake === true && body.auto_stop_s === 8.03 && body.plugin === "third_below" && body.volume === 30 &&
+          body.melody === true && body.harmony === true, body);
+    common("fake take", p);
+  }
+
+  // 16. a live firmware without take mode (0.3.0): the state line says flash 0.4.0, the button is off with a reason
+  {
+    const st = JSON.parse(JSON.stringify(S.live_idle.state));
+    st.live.take_available = false;
+    const poll = JSON.parse(JSON.stringify(S.live_idle.poll));
+    poll.take_available = false;
+    const p = makePage(routesFor({ state: st, poll }));
+    p.start(); await p.advance(2000);
+    check("old firmware: state line says it cannot record a take, flash 0.4.0",
+          p.text("take-state").includes("还不会“录一段”") && p.text("take-state").includes("0.4.0"), p.text("take-state"));
+    check("old firmware: 开始录 disabled with the reason", p.$("btn-take-main").disabled && p.text("why-take-main").includes("录一段"));
+    common("old firmware", p);
+  }
+
+  // 17. a take firmware before 0.5.0 (INFO take=1): the sliders are off with a reason; 开始录 / 再放一遍 send 0 / 100
+  {
+    const st = JSON.parse(JSON.stringify(S.take_done.state));
+    st.live.take_tt_available = false;
+    const poll = JSON.parse(JSON.stringify(S.take_done.poll));
+    poll.take_tt_available = false;
+    const routes = routesFor({ state: st, poll });
+    let playBody = null, startBody = null;
+    routes["POST /api/take/play"] = b => { playBody = b; return { json: S.take_playing.poll }; };
+    routes["POST /api/take/start"] = b => { startBody = b; return { json: S.take_start_reply }; };
+    const p = makePage(routes);
+    p.start(); await p.advance(2000);
+    check("0.4 firmware: both sliders disabled, the reason names 0.5.0",
+          p.$("take-transpose").disabled && p.$("take-tempo").disabled && p.text("why-take-tt").includes("0.5.0"), p.text("why-take-tt"));
+    check("0.4 firmware: 开始录 and 再放一遍 still work", !p.$("btn-take-main").disabled && !p.$("btn-take-again").disabled);
+    p.$("take-transpose").value = "4"; p.$("take-tempo").value = "60";      // even if a value is left over
+    p.clickId("btn-take-again"); await p.advance(100);
+    check("0.4 firmware: 再放一遍 sends transpose 0, tempo 100", !!playBody && playBody.transpose === 0 && playBody.tempo === 100, playBody);
+    await p.advance(2000);
+    routes["GET /api/state"] = { json: st };
+    routes["GET /api/live/poll"] = { json: poll };
+    await p.advance(2000);
+    p.clickId("btn-take-main"); await p.advance(100);
+    check("0.4 firmware: 开始录 sends transpose 0, tempo 100", !!startBody && startBody.transpose === 0 && startBody.tempo === 100, startBody);
+    common("0.4 firmware", p);
+  }
+
+  // 18. 开始录 with the sliders moved (firmware 0.5.0, idle): the start request carries them
+  {
+    const routes = routesFor({ state: S.live_idle.state, poll: S.live_idle.poll });
+    let body = null;
+    routes["POST /api/take/start"] = b => { body = b; return { json: S.take_start_reply }; };
+    const p = makePage(routes);
+    p.start(); await p.advance(2000);
+    p.$("take-transpose").value = "-12"; p.$("take-transpose").dispatch("input");
+    p.$("take-tempo").value = "150"; p.$("take-tempo").dispatch("input");
+    p.clickId("btn-take-main"); await p.advance(100);
+    check("sliders moved: 开始录 sends transpose -12, tempo 150 with the defaults",
+          !!body && body.transpose === -12 && body.tempo === 150 && body.plugin === "third_below" && body.volume === 30, body);
+    common("sliders moved", p);
+  }
+
+  // 19. the status screen line (INFO oled, firmware 0.6.0), in 设置和测试: recorded (none, sketch 1, the simulator's
+  // oled=0) and hand-made (a board that found its screen at 0x3C / 0x3D)
+  {
+    const inDetails = BODY.slice(BODY.indexOf('<details id="take-more">'), BODY.indexOf("</details>", BODY.indexOf('<details id="take-more">')));
+    check("screen line: inside 设置和测试", inDetails.includes('id="oled-state"'));
+    const seen = {};
+    for (const [name, sc] of [["none", S.none], ["sketch1", S.sketch1], ["live_idle", S.live_idle]]) {
+      const p = makePage(routesFor({ state: sc.state, poll: sc.poll }));
+      p.start(); await p.advance(2000);
+      seen[name] = p.text("oled-state");
+      common("screen line " + name, p);
+    }
+    check("screen line: not connected says 未连接", seen.none === "屏幕：未连接", seen.none);
+    check("screen line: a firmware without the key says it does not report", seen.sketch1 === "屏幕：这个固件不报告", seen.sketch1);
+    check("screen line: the simulator (INFO oled=0) says 没找到",
+          S.live_idle.state.link.info.oled === "0" && seen.live_idle === "屏幕：没找到", [S.live_idle.state.link.info.oled, seen.live_idle]);
+    for (const [addr, hex] of [["60", "0x3C"], ["61", "0x3D"]]) {
+      const st = JSON.parse(JSON.stringify(S.live_idle.state));
+      st.link.info.oled = "1";
+      st.link.info.oled_addr = addr;
+      const p = makePage(routesFor({ state: st, poll: S.live_idle.poll }));
+      p.start(); await p.advance(2000);
+      check("screen line: INFO oled=1;oled_addr=" + addr + " says 已找到（" + hex + "）",
+            p.text("oled-state") === "屏幕：已找到（" + hex + "）", p.text("oled-state"));
+      common("screen line found " + hex, p);
+    }
+    {  // found, but the address field was left out: still 已找到
+      const st = JSON.parse(JSON.stringify(S.live_idle.state));
+      st.link.info.oled = "1";
+      delete st.link.info.oled_addr;
+      const p = makePage(routesFor({ state: st, poll: S.live_idle.poll }));
+      p.start(); await p.advance(2000);
+      check("screen line: oled=1 without an address says 已找到", p.text("oled-state") === "屏幕：已找到", p.text("oled-state"));
+    }
   }
 
   console.log(`${passes} passed, ${failures} failed`);

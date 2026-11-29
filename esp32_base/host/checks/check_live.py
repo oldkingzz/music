@@ -23,6 +23,16 @@ What it checks, in order:
   e. LISTEN off / on and FAKE off / on (FAKE off = real mic: simulator or --real-mic only) work without a reconnect:
      sounding notes end, seq and t_ms restart at 0, the melody starts again.
   f. PING and NOTE_IN still answer while the chain runs; round trips are reported.
+  g. Take mode (INFO take=1 or 2, firmware 0.4.0 on; skipped otherwise): a take of the FAKE melody. Simulator (or a board
+     with --speaker): record 8 s, stop and play, the recorded notes, the 11 cleaned notes and every playback event
+     equal the Python mirror (duet_host/take.py), the state goes back to idle; a take is refused while LIVE listens.
+     Board by default: record 3 s with TK_FAKE, then "stop WITHOUT playing" (cmd 5): no sound is made.
+  h. Playback settings (INFO take=2, firmware 0.5.0; skipped otherwise): the take of part g played again with
+     transpose +5 at tempo 200 % (whole playback: every event = the Python mirror, transposed, times halved; the
+     settings survive a QUERY), -7 at 50 % (stopped after 1.5 s: a prefix of the mirror at doubled times plus the
+     OFFs of the sounding notes, every ON paired with its OFF), then the old 4-byte PLAY (0 / 100: the take as
+     recorded, so the stored take did not change). On a board this plays at VOLUME 0: the speaker I2S runs and
+     renders silence (synth_gain(0) = 0), so nothing is heard.
 Exit code 0 = all passed (or skipped). One line is appended to runs/checks.jsonl.
 """
 import argparse
@@ -33,7 +43,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from duet_host import fake_audio, harmonizers, proto, runlog  # noqa: E402
+from duet_host import fake_audio, harmonizers, proto, runlog, take  # noqa: E402
 from duet_host.link import Link, LinkError  # noqa: E402
 
 MELODY = [60, 60, 67, 67, 69, 69, 67, 65, 65, 64, 64, 62, 62, 60]
@@ -77,6 +87,141 @@ def reference_sung(notes, bpm=120):
     return out
 
 
+def wait_take_state(link, state, timeout):
+    t_end = time.monotonic() + timeout
+    while time.monotonic() < t_end:
+        st = link.take_ctrl(proto.TK_CMD_QUERY)
+        if st["state"] == state:
+            return st
+        time.sleep(0.05)
+    return None
+
+
+def take_section(link, need, play, board):
+    """Part g: a take of the fake melody. play=False: record 3 s and stop without playing (no sound)."""
+    out = {}
+    link.configure("third_below", 0, 4)
+    link.live_ctrl(listen=False, sing=False, fake=True)
+    st = link.live_ctrl(listen=True, fake=True)
+    r = link.take_ctrl(proto.TK_CMD_START, fake=True, volume=30)
+    need(r["state"] == proto.TS_IDLE and r["result"] == proto.TR_REFUSED,
+         f"take refused while LIVE listens: state {r['state_name']}, result {r['result_name']}")
+    link.live_ctrl(listen=False, fake=True)
+    link.live_clear()
+    link.take_states.clear()
+    rec_s = 8.03 if play else 3.0        # 8.03 s: after the 14th note's off (7968 ms), before the next loop (8096 ms)
+    r = link.take_ctrl(proto.TK_CMD_START, fake=True, volume=30)
+    need(r["state"] == proto.TS_RECORDING and r["fake"] and r["reply"], f"take recording (TK_FAKE): {r['state_name']}")
+    time.sleep(rec_s)
+    r = link.take_ctrl(proto.TK_CMD_STOP_PLAY if play else proto.TK_CMD_STOP)
+    events = link.live_drain()["notes"]
+    heard = [n for n in events if n["take"] and n["kind"] in (proto.LN_HEARD_ON, proto.LN_HEARD_OFF)]
+    raw = take.notes_from_events(heard)
+    clean = take.clean(raw)
+    harm = take.harmonize(clean, "third_below")
+    out.update(raw_notes=len(raw), notes=len(clean), seconds=rec_s)
+    print(f"  take: {len(raw)} raw notes, {len(clean)} after cleaning: " + " ".join(str(n["midi"]) for n in clean))
+    need(all(n["fake"] for n in heard) and [n["midi"] for n in raw] == MELODY[:len(raw)] and len(raw) >= (14 if play else 5),
+         f"recorded notes are the melody's ({len(raw)} raw notes, flagged take + fake)")
+    need(r["notes"] == len(clean) and r["raw_notes"] == r["notes"] + (len(raw) - len(clean)) and
+         r["result"] == proto.TR_OK, f"TAKE_STATE after the stop: {r['notes']} notes ({r['raw_notes']} raw), "
+                                     f"result {r['result_name']}, state {r['state_name']}")
+    periodic = [s for s in link.take_states if s["state"] == proto.TS_RECORDING]
+    need(len(periodic) >= int(rec_s / 0.096) - 3, f"{len(periodic)} periodic TAKE_STATE while recording")
+    out["_clean"], out["_harm"] = clean, harm      # for part h (not logged)
+    if not play:
+        need(r["state"] == proto.TS_IDLE, "stopped without playing: idle, no sound")
+        return out
+    need(r["state"] == proto.TS_PLAYING and len(clean) == 11, f"stop and play: playing {len(clean)} cleaned notes")
+    t0 = time.monotonic()
+    end = wait_take_state(link, proto.TS_IDLE, r["dur_ms"] / 1000 + 3.0)
+    dt = time.monotonic() - t0
+    out["play_s"] = round(dt, 2)
+    pb = [(n["kind"], n["midi"], n["t_ms"]) for n in link.live_drain()["notes"] if n["take"]]
+    want = take.playback_events(clean, harm)
+    need(end is not None and end["result"] == proto.TR_OK, f"playback done after {dt:.1f} s (take {r['dur_ms']} ms)")
+    need(pb == want, f"{len(pb)} playback events = the Python mirror ({len(want)}): melody + third_below harmony")
+    if not board:
+        i2 = link.hello()
+        need(int(i2.get("sink_peak", 0)) > 2000, f"the simulator's sink got the playback: peak {i2.get('sink_peak')}")
+    return out
+
+
+def settings_section(link, need, clean, harm, board):
+    """Part h: the take of part g played again with transpose / tempo (firmware 0.5.0). Board: volume 0."""
+    vol = 0 if board else 30
+    out = {"volume": vol}
+    if not clean:
+        need(False, "part h needs the take of part g (it has no notes)")
+        return out
+    dur = clean[-1]["off_ms"]
+    print(f"  playback settings at volume {vol}{' (silent: board)' if board else ''}, take of {len(clean)} notes, "
+          f"{dur} ms")
+    # +5 at 200 %: the whole playback
+    link.live_clear()
+    link.take_states.clear()
+    r = link.take_ctrl(proto.TK_CMD_PLAY, volume=vol, transpose=5, tempo=200)
+    need(r["state"] == proto.TS_PLAYING and (r["transpose"], r["tempo"], r["volume"]) == (5, 200, vol) and
+         r["dur_ms"] == take.played_ms(dur, 200) and r["notes"] == len(clean),
+         f"PLAY +5 at 200 %: playing, transpose {r['transpose']}, tempo {r['tempo']}, dur_ms {r['dur_ms']} "
+         f"(recorded {dur})")
+    t0 = time.monotonic()
+    end = wait_take_state(link, proto.TS_IDLE, dur / 2000 + 3.0)
+    dt = time.monotonic() - t0
+    out["fast_s"] = round(dt, 2)
+    pb = [(n["kind"], n["midi"], n["t_ms"]) for n in link.live_drain()["notes"] if n["take"]]
+    want = take.playback_events(clean, harm, transpose=5, tempo=200)
+    need(end is not None and end["result"] == proto.TR_OK and dt < dur / 2000 + 1.5,
+         f"done after {dt:.1f} s (half of {dur / 1000:.1f} s plus the release)")
+    need(pb == want and take.paired(pb), f"{len(pb)} playback events = the mirror at +5 / 200 % ({len(want)})")
+    periodic = [s for s in link.take_states if s["state"] == proto.TS_PLAYING]
+    need(bool(periodic) and all(s["transpose"] == 5 and s["tempo"] == 200 for s in periodic),
+         f"{len(periodic)} periodic TAKE_STATE while playing carry +5 / 200 %")
+    q = link.take_ctrl(proto.TK_CMD_QUERY)
+    need((q["transpose"], q["tempo"]) == (5, 200), "a QUERY (4 bytes, no settings) keeps them")
+    # -7 at 50 %: twice as long, stopped after 1.5 s
+    link.live_clear()
+    r = link.take_ctrl(proto.TK_CMD_PLAY, volume=vol, transpose=-7, tempo=50)
+    need(r["state"] == proto.TS_PLAYING and (r["transpose"], r["tempo"]) == (-7, 50) and
+         r["dur_ms"] == take.played_ms(dur, 50), f"PLAY -7 at 50 %: dur_ms {r['dur_ms']} (twice {dur})")
+    time.sleep(1.5)
+    r = link.take_ctrl(proto.TK_CMD_STOP_PLAYBACK)
+    pb = [(n["kind"], n["midi"], n["t_ms"]) for n in link.live_drain()["notes"] if n["take"]]
+    want = take.playback_events(clean, harm, transpose=-7, tempo=50)
+    need(r["state"] == proto.TS_IDLE and take.stopped_prefix(pb, want),
+         f"stopped at 1.5 s: {len(pb)} events, a prefix of the mirror at -7 / 50 % plus the sounding notes' OFFs")
+    # the old 4-byte PLAY: as recorded
+    link.live_clear()
+    r = link.take_ctrl(proto.TK_CMD_PLAY, volume=vol)
+    need(r["state"] == proto.TS_PLAYING and (r["transpose"], r["tempo"], r["dur_ms"]) == (0, 100, dur),
+         f"old 4-byte PLAY: transpose {r['transpose']}, tempo {r['tempo']}, dur_ms {r['dur_ms']} (as recorded)")
+    time.sleep(1.0)
+    link.take_ctrl(proto.TK_CMD_STOP_PLAYBACK)
+    pb = [(n["kind"], n["midi"], n["t_ms"]) for n in link.live_drain()["notes"] if n["take"]]
+    need(take.stopped_prefix(pb, take.playback_events(clean, harm)),
+         f"{len(pb)} events = the start of the take as recorded: the stored take did not change")
+    return out
+
+
+def restore_take_settings(link, saved, rec):
+    """Leave the board as it was found: the take's playback volume, transpose and tempo read at the start
+    (firmware 0.7.0 TK_CMD_SETTINGS; nothing is recorded or played, the stored take is not touched)."""
+    if not saved:
+        return
+    want = (saved["volume"], saved["transpose"], saved["tempo"])
+    try:
+        if "btn" not in (link.info or {}).get("cap", set()):
+            print(f"  NOTE  this firmware cannot set the take settings alone: they may differ from {want}")
+            return
+        d = link.take_settings(volume=want[0], transpose=want[1], tempo=want[2])
+        got = (d["volume"], d["transpose"], d["tempo"])
+        rec["restored_take_settings"] = list(got)
+        print(f"  restored the take's playback settings: volume {got[0]}, transpose {got[1]}, tempo {got[2]} "
+              f"({'as found' if got == want else 'NOT as found: ' + str(want)})")
+    except LinkError as e:
+        print(f"  NOTE  could not restore the take settings {want}: {e}")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--target", default="sim-live", help="sim-live, sim, auto, or a port such as /dev/cu.usbmodem101")
@@ -118,7 +263,8 @@ def main():
 
         # ---------------------------------------------------------------- a. INFO
         info = link.hello()
-        rec["info"] = {k: v for k, v in info.items() if not k.startswith("_")}
+        rec["info"] = {k: (sorted(v) if isinstance(v, set) else v) for k, v in info.items() if not k.startswith("_")}
+        saved = link.take_ctrl(proto.TK_CMD_QUERY) if take.level(info) >= 1 else None   # restored at the end
         print(f"  INFO  fw={info.get('fw')} ver={info.get('ver')} live={info.get('live')}")
         if info.get("live") != "1":
             print("  skipped: this firmware has no live chain (INFO has no live=1; upload duet_live to check it)")
@@ -293,6 +439,21 @@ def main():
         st = link.live_ctrl(listen=False, sing=False, fake=True)
         need(not (st["listen"] or st["sing"] or st["mic_up"] or st["spk_up"]), "everything off at the end")
 
+        # ---------------------------------------------------------------- g. take mode
+        level = take.level(info)
+        if level < 1:
+            print("  skipped g: this firmware has no take mode (INFO has no take=1; firmware 0.4.0 has it)")
+            print("  skipped h: no take mode")
+        else:
+            g = take_section(link, need, play=speaker, board=board)
+            clean, harm = g.pop("_clean", []), g.pop("_harm", [])
+            rec["g"] = g
+            # ------------------------------------------------------------ h. playback settings
+            if level < 2:
+                print("  skipped h: this firmware has no playback settings (INFO take=2; firmware 0.5.0 has them)")
+            else:
+                rec["h"] = settings_section(link, need, clean, harm, board)
+
         s = link.stats()
         rec["stats"] = s
         need(s["bad_checksum"] == 0, "no frame from the device had a bad checksum")
@@ -302,6 +463,7 @@ def main():
         try:
             if link.error is None:
                 link.live_ctrl(listen=False, sing=False, fake=True, wait_hw=False)
+                restore_take_settings(link, locals().get("saved"), rec)
         except LinkError:
             pass
         link.close()

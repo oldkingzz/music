@@ -30,6 +30,18 @@ bool len_range(uint8_t type, uint16_t* min_len, uint16_t* max_len) {
     case T_LIVE_NOTE: lo = hi = LIVE_NOTE_LEN; break;
     case T_LIVE_STATE: lo = hi = LIVE_STATE_LEN; break;
     case T_MIC_HOP: lo = hi = MIC_HOP_LEN; break;
+    case T_TAKE_CTRL: lo = TAKE_CTRL_LEN_V1; hi = TAKE_CTRL_LEN; break;
+    case T_SIM_BUTTON: lo = hi = SIM_BUTTON_LEN; break;
+    case T_TAKE_STATE: lo = TAKE_STATE_LEN_V1; hi = TAKE_STATE_LEN; break;
+    case T_HOST_BEAT: lo = hi = 0; break;
+    case T_OLED_TEXT: lo = hi = OLED_TEXT_LEN; break;
+    case T_RGB: lo = hi = RGB_LEN; break;
+    case T_BOARD_QUERY: lo = hi = 0; break;
+    case T_GESTURE: lo = hi = GESTURE_LEN; break;
+    case T_BOARD_STATE: lo = BOARD_STATE_FIXED; hi = BOARD_STATE_MAX; break;
+    case T_SPK_CTRL: lo = hi = SPK_CTRL_LEN; break;
+    case T_SPK_DATA: lo = 2; hi = SPK_DATA_MAX; break;
+    case T_SPK_STATE: lo = hi = SPK_STATE_LEN; break;
     default: return false;
   }
   if (min_len) *min_len = lo;
@@ -86,7 +98,7 @@ void pack_live_ctrl(const LiveCtrl& c, uint8_t* out) {
   out[0] = c.flags;
   out[1] = c.volume;
   out[2] = c.bpm;
-  out[3] = 0;
+  out[3] = c.guard;
 }
 
 bool parse_live_ctrl(const uint8_t* p, uint16_t len, LiveCtrl* c) {
@@ -94,6 +106,7 @@ bool parse_live_ctrl(const uint8_t* p, uint16_t len, LiveCtrl* c) {
   c->flags = p[0];
   c->volume = p[1];
   c->bpm = p[2];
+  c->guard = p[3];
   return true;
 }
 
@@ -145,6 +158,206 @@ bool parse_live_state(const uint8_t* p, uint16_t len, LiveState* s) {
   s->heard_n = get_u16(p + 16);
   s->sung_n = get_u16(p + 18);
   s->spk_blocks = get_u32(p + 20);
+  return true;
+}
+
+void pack_take_ctrl(const TakeCtrl& c, uint8_t* out) {
+  out[0] = c.cmd;
+  out[1] = c.flags;
+  out[2] = c.volume;
+  out[3] = c.bpm;
+  out[4] = (uint8_t)c.transpose;
+  out[5] = c.tempo;
+}
+
+bool parse_take_ctrl(const uint8_t* p, uint16_t len, TakeCtrl* c) {
+  if ((len != TAKE_CTRL_LEN && len != TAKE_CTRL_LEN_V1) || !c) return false;
+  c->cmd = p[0];
+  c->flags = p[1];
+  c->volume = p[2];
+  c->bpm = p[3];
+  c->transpose = len == TAKE_CTRL_LEN ? (int8_t)p[4] : 0;  // the old 4-byte payload: as recorded
+  c->tempo = len == TAKE_CTRL_LEN ? p[5] : 100;
+  return true;
+}
+
+void pack_take_state(const TakeState& s, uint8_t* out) {
+  out[0] = s.state;
+  out[1] = s.result;
+  out[2] = s.flags;
+  out[3] = s.volume;
+  put_u16(out + 4, s.notes);
+  put_u16(out + 6, s.raw_notes);
+  put_u32(out + 8, s.pos_ms);
+  put_u32(out + 12, s.dur_ms);
+  out[16] = (uint8_t)s.transpose;
+  out[17] = s.tempo;
+}
+
+bool parse_take_state(const uint8_t* p, uint16_t len, TakeState* s) {
+  if ((len != TAKE_STATE_LEN && len != TAKE_STATE_LEN_V1) || !s) return false;
+  s->state = p[0];
+  s->result = p[1];
+  s->flags = p[2];
+  s->volume = p[3];
+  s->notes = get_u16(p + 4);
+  s->raw_notes = get_u16(p + 6);
+  s->pos_ms = get_u32(p + 8);
+  s->dur_ms = get_u32(p + 12);
+  s->transpose = len == TAKE_STATE_LEN ? (int8_t)p[16] : 0;  // a firmware before 0.5.0: as recorded
+  s->tempo = len == TAKE_STATE_LEN ? p[17] : 100;
+  return true;
+}
+
+void pack_spk_state(const SpkState& s, uint8_t* out) {
+  out[0] = s.flags;
+  out[1] = s.gain;
+  put_u16(out + 2, s.level_ms);
+  put_u32(out + 4, s.level);
+  put_u32(out + 8, s.rx_samples);
+  put_u32(out + 12, s.played);
+  put_u32(out + 16, s.underruns);
+  put_u32(out + 20, s.overflow);
+  put_u32(out + 24, s.crc);
+  put_u16(out + 28, s.peak);
+  put_u16(out + 30, s.ring_ms);
+  put_u32(out + 32, s.fs);
+  put_u32(out + 36, s.rx_frames);
+  put_u16(out + 40, s.seq_gaps);
+  put_u16(out + 42, s.refused);
+  put_u16(out + 44, s.rx_pending);
+  put_u16(out + 46, s.out_short);
+  put_u32(out + 48, s.dev_ms);
+}
+
+bool parse_spk_state(const uint8_t* p, uint16_t len, SpkState* s) {
+  if (len != SPK_STATE_LEN || !s) return false;
+  s->flags = p[0];
+  s->gain = p[1];
+  s->level_ms = get_u16(p + 2);
+  s->level = get_u32(p + 4);
+  s->rx_samples = get_u32(p + 8);
+  s->played = get_u32(p + 12);
+  s->underruns = get_u32(p + 16);
+  s->overflow = get_u32(p + 20);
+  s->crc = get_u32(p + 24);
+  s->peak = get_u16(p + 28);
+  s->ring_ms = get_u16(p + 30);
+  s->fs = get_u32(p + 32);
+  s->rx_frames = get_u32(p + 36);
+  s->seq_gaps = get_u16(p + 40);
+  s->refused = get_u16(p + 42);
+  s->rx_pending = get_u16(p + 44);
+  s->out_short = get_u16(p + 46);
+  s->dev_ms = get_u32(p + 48);
+  return true;
+}
+
+void pack_oled_text(const OledText& t, uint8_t* out) {
+  out[0] = t.flags;
+  put_u16(out + 1, t.ttl_ds);
+  for (int i = 0; i < OLED_LINES; ++i) {
+    uint8_t* l = out + 3 + i * OLED_LINE_CHARS;
+    memset(l, 0, OLED_LINE_CHARS);
+    for (int k = 0; k < OLED_LINE_CHARS && t.line[i][k]; ++k) l[k] = (uint8_t)t.line[i][k];
+  }
+}
+
+bool parse_oled_text(const uint8_t* p, uint16_t len, OledText* t) {
+  if (len != OLED_TEXT_LEN || !t) return false;
+  t->flags = p[0];
+  t->ttl_ds = get_u16(p + 1);
+  for (int i = 0; i < OLED_LINES; ++i) {
+    const uint8_t* l = p + 3 + i * OLED_LINE_CHARS;
+    int k = 0;
+    for (; k < OLED_LINE_CHARS && l[k]; ++k) t->line[i][k] = (l[k] >= 0x20 && l[k] <= 0x7E) ? (char)l[k] : '?';
+    t->line[i][k] = 0;
+  }
+  return true;
+}
+
+void pack_rgb(const RgbCmd& c, uint8_t* out) {
+  out[0] = c.r;
+  out[1] = c.g;
+  out[2] = c.b;
+  out[3] = c.mode;
+  put_u16(out + 4, c.ttl_ds);
+}
+
+bool parse_rgb(const uint8_t* p, uint16_t len, RgbCmd* c) {
+  if (len != RGB_LEN || !c) return false;
+  c->r = p[0];
+  c->g = p[1];
+  c->b = p[2];
+  c->mode = p[3];
+  c->ttl_ds = get_u16(p + 4);
+  return true;
+}
+
+void pack_gesture(const GestureMsg& g, uint8_t* out) {
+  out[0] = g.gesture;
+  out[1] = g.flags;
+  out[2] = g.clicks;
+  out[3] = g.take_state;
+  put_u32(out + 4, g.t_ms);
+}
+
+bool parse_gesture(const uint8_t* p, uint16_t len, GestureMsg* g) {
+  if (len != GESTURE_LEN || !g) return false;
+  g->gesture = p[0];
+  g->flags = p[1];
+  g->clicks = p[2];
+  g->take_state = p[3];
+  g->t_ms = get_u32(p + 4);
+  return true;
+}
+
+size_t pack_board_state(const BoardState& s, uint8_t* out) {
+  out[0] = s.flags;
+  out[1] = s.own_mode;
+  out[2] = s.take_state;
+  out[3] = s.rgb_src;
+  out[4] = s.rgb_mode;
+  memcpy(out + 5, s.target, 3);
+  memcpy(out + 8, s.shown, 3);
+  out[11] = s.last_gesture;
+  put_u32(out + 12, s.screen_crc);
+  put_u32(out + 16, s.drawn_crc);
+  put_u32(out + 20, s.drawn_count);
+  put_u32(out + 24, s.screen_ttl_ms);
+  put_u32(out + 28, s.rgb_ttl_ms);
+  put_u32(out + 32, s.beat_age_ms);
+  put_u16(out + 36, s.gestures);
+  out[38] = s.n_lines;
+  out[39] = 0;
+  put_u32(out + 40, s.uptime_ms);
+  const uint16_t n = s.text_len > BOARD_STATE_TEXT_MAX ? BOARD_STATE_TEXT_MAX : s.text_len;
+  memcpy(out + BOARD_STATE_FIXED, s.text, n);
+  return BOARD_STATE_FIXED + n;
+}
+
+bool parse_board_state(const uint8_t* p, uint16_t len, BoardState* s) {
+  if (len < BOARD_STATE_FIXED || len > BOARD_STATE_MAX || !s) return false;
+  s->flags = p[0];
+  s->own_mode = p[1];
+  s->take_state = p[2];
+  s->rgb_src = p[3];
+  s->rgb_mode = p[4];
+  memcpy(s->target, p + 5, 3);
+  memcpy(s->shown, p + 8, 3);
+  s->last_gesture = p[11];
+  s->screen_crc = get_u32(p + 12);
+  s->drawn_crc = get_u32(p + 16);
+  s->drawn_count = get_u32(p + 20);
+  s->screen_ttl_ms = get_u32(p + 24);
+  s->rgb_ttl_ms = get_u32(p + 28);
+  s->beat_age_ms = get_u32(p + 32);
+  s->gestures = get_u16(p + 36);
+  s->n_lines = p[38];
+  s->uptime_ms = get_u32(p + 40);
+  s->text_len = (uint16_t)(len - BOARD_STATE_FIXED);
+  memcpy(s->text, p + BOARD_STATE_FIXED, s->text_len);
+  s->text[s->text_len] = 0;
   return true;
 }
 

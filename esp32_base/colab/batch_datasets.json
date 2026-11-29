@@ -1,0 +1,141 @@
+{
+ "schema": 1,
+ "updated": "2026-11-28T21:35:20-0500",
+ "datasets": [
+  {
+   "id": "gtsinger",
+   "usable": true,
+   "name": "GTSinger",
+   "origin": "https://huggingface.co/datasets/GTSinger/GTSinger (linked from https://github.com/AaronZ345/GTSinger)",
+   "license": "CC BY-NC-SA 4.0 + agreement (user responsible for copies of copyrighted audio; cite paper)",
+   "license_read_from": "dataset_license.md on HF and GitHub (read 2026-11-28)",
+   "derivatives_allowed": true,
+   "access": "open: HF API gated=False, private=False; no login; single files fetchable by URL (HEAD 200 checked)",
+   "size": "9 languages; per song ~5-25 MB of wav; fetch one song folder with allow_patterns",
+   "audio": "studio a cappella, phrase-split (~9 s files, 48 kHz 24-bit mono by byte rate) with word/phoneme/note timing, MusicXML; singers ZH-Alto-1, ZH-Tenor-1, EN-Alto-1, EN-Alto-2, EN-Tenor-1 (+ other languages)",
+   "language": "zh and en folders (others ignored)",
+   "recognisability": "high: famous Mandarin and English pop (菊花台, 传奇, 成都, 匆匆那年, 平凡的一天, 像我这样的人; My Heart Will Go On, Shallow, Someone Like You, Rolling in the Deep, Let It Go, Memory)",
+   "caveat": "compositions are copyrighted commercial songs: only the recordings are licensed. No backing (a cappella). Class experiment only.",
+   "songs_in_candidates": [
+    "gts_juhuatai",
+    "gts_chuanqi",
+    "gts_my_heart_will_go_on",
+    "gts_shallow",
+    "gts_congcong_nanian"
+   ]
+  },
+  {
+   "id": "musdb18hq",
+   "usable": false,
+   "name": "MUSDB18-HQ",
+   "origin": "https://zenodo.org/records/3338373",
+   "license": "Zenodo \"other-nc\": \"provided for educational purposes only ... not ... for any commercial purpose\"; per source: 100 tracks from DSD100/Mixing Secrets (refer to that library), 46 MedleyDB CC BY-NC-SA 4.0, 2 Native Instruments, 2 The Easton Ellises CC BY-NC-SA 3.0",
+   "derivatives_allowed": "not forbidden (no ND); educational use",
+   "access": "open on Zenodo, no login",
+   "size": "one 22.66 GB zip; single tracks only by HTTP range reads into the zip (e.g. remotezip): untested",
+   "audio": "full mixes + true stems (vocals/drums/bass/other)",
+   "language": "en",
+   "recognisability": "low: little-known indie/rock acts",
+   "why_not": "usable in principle, but 22.7 GB single archive and unknown songs; worth it only for true vocal stems. Not added to candidates."
+  },
+  {
+   "id": "medleydb",
+   "usable": false,
+   "name": "MedleyDB 1/2",
+   "origin": "https://medleydb.weebly.com/ -> Zenodo 1715175 (2.0 audio), 2628782",
+   "license": "CC BY-NC-SA (per MUSDB notes); Zenodo records show access_right=restricted",
+   "access": "\"quick permission request\" on Zenodo (application)",
+   "why_not": "needs an access request; songs unknown"
+  },
+  {
+   "id": "medleydb_sample",
+   "usable": "maybe",
+   "name": "MedleyDB Sample",
+   "origin": "https://zenodo.org/records/1438309",
+   "license": "CC BY-SA 4.0 (Zenodo)",
+   "access": "open, one 415 MB tar.gz",
+   "why_not": "contents not listed on the record; which songs have a lead vocal is unverified (from memory it includes a singer-songwriter track, not checked); unknown songs"
+  },
+  {
+   "id": "moisesdb",
+   "usable": false,
+   "name": "MoisesDB",
+   "origin": "https://github.com/moises-ai/moises-db",
+   "license": "CC BY-NC-SA 4.0 (README front matter)",
+   "access": "download \"at our research website\" music.ai/research: form/registration not checked",
+   "why_not": "access route not verifiable without a sign-up; songs unknown"
+  },
+  {
+   "id": "dsd100_mixing_secrets",
+   "usable": false,
+   "name": "DSD100 / Cambridge Mixing Secrets",
+   "origin": "https://www.cambridge-mt.com/ms/mtk/",
+   "license": "not read: site returned HTTP 403 to a script; MUSDB says to refer to the original library for rights",
+   "why_not": "licence not verifiable at origin"
+  },
+  {
+   "id": "m4singer",
+   "usable": false,
+   "name": "M4Singer",
+   "origin": "https://github.com/M4Singer/M4Singer",
+   "license": "CC BY-NC-SA 4.0 + agreement (dataset_license.md)",
+   "access": "README offers a download link \"for free use\"; mirrors on HF are third-party, not origin",
+   "why_not": "Mandarin pop a cappella like GTSinger but whole-archive download (size not checked); GTSinger covers the same need with per-file access"
+  },
+  {
+   "id": "opencpop",
+   "usable": false,
+   "name": "Opencpop",
+   "origin": "https://wenet.org.cn/opencpop/",
+   "license": "not read: site TLS certificate failed verification from this Mac",
+   "why_not": "could not verify licence/access at origin (from memory it needs an application form: unverified); one female singer"
+  },
+  {
+   "id": "opensinger",
+   "usable": false,
+   "name": "OpenSinger",
+   "origin": "https://github.com/Multi-Singer/Multi-Singer.github.io",
+   "license": "CC BY-NC-SA 2.0 (README)",
+   "access": "one Google Drive file \"for all the applicants\"",
+   "why_not": "single large Drive archive, application wording; Chinese pop sung by amateurs"
+  },
+  {
+   "id": "popcs",
+   "usable": false,
+   "name": "PopCS (DiffSinger)",
+   "origin": "https://github.com/MoonInTheRiver/DiffSinger/blob/master/docs/README-SVS-popcs.md",
+   "license": "no licence stated in the doc",
+   "why_not": "licence unclear at origin"
+  },
+  {
+   "id": "mir1k",
+   "usable": false,
+   "name": "MIR-1K",
+   "origin": "https://zenodo.org/records/3532216",
+   "license": "Zenodo record restricted, licence not shown",
+   "why_not": "restricted access; clips are 4-13 s"
+  },
+  {
+   "id": "mtg_jamendo",
+   "usable": false,
+   "name": "MTG-Jamendo",
+   "origin": "https://github.com/MTG/mtg-jamendo-dataset",
+   "license": "per-track Jamendo CC licences (includes ND tracks)",
+   "why_not": "per-track licence check needed, downloads in large tar shards, Jamendo-derived; no well-known songs"
+  },
+  {
+   "id": "fma",
+   "usable": false,
+   "name": "FMA (Free Music Archive dataset)",
+   "origin": "https://github.com/mdeff/fma",
+   "license": "per-track CC licences (mixed, includes ND)",
+   "why_not": "fma_full is 879 GiB in zips (fma_small 8 GB of 30 s clips); no single-track fetch at origin; songs unknown"
+  },
+  {
+   "id": "pop909",
+   "usable": "n/a",
+   "name": "POP909",
+   "note": "MIDI only, already on the Mac, handled by another agent"
+  }
+ ]
+}

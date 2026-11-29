@@ -10,3 +10,8 @@
 #include "duet_live.h"
 #include "duet_pitch.h"
 #include "duet_synth.h"
+#include "duet_take.h"
+// the status screen of duet_live (0.6.0): what to draw, no drawing
+#include "duet_screen.h"
+// the button gestures of duet_live (0.7.0)
+#include "duet_gesture.h"

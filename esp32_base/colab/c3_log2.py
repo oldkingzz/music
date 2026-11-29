@@ -1,0 +1,2 @@
+import subprocess
+print(subprocess.run("grep -v '^  ' /content/duet/c3/logs/c3_run.log | tail -25 | cut -c1-400; ls /content/drive/MyDrive/duet_colab_run/stems /content/drive/MyDrive/duet_colab_run/accompaniment; cat /content/drive/MyDrive/duet_colab_run/stems/manifest.json | python3 -c 'import json,sys; m=json.load(sys.stdin); print([(s[\"id\"], s.get(\"unaccompanied\"), s.get(\"vocal_median_f0_hz\")) for s in m[\"songs\"]])'", shell=True, capture_output=True, text=True).stdout)

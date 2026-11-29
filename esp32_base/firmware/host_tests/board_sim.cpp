@@ -18,6 +18,20 @@
 //                           lock is needed; the sink starts and stops at once (no I2S begin time); its stop fade
 //                           runs at once instead of at the speaker's pace. AUDIO_CTRL, SPK_AUDIO, SERVO, LED and
 //                           AUDIO_QUERY are ignored, as in the duet_live sketch.
+//                           Take mode (TAKE_CTRL) runs the same LiveChain code: recording uses the same hop
+//                           schedule, playback renders into the same counting sink at the speaker's pace. The board's
+//                           button is simulated by the SIM_BUTTON frame (its level: 1 pressed, 0 released), sampled
+//                           with the steady clock in ms on every pass, as the sketch samples GPIO21 every 10 ms.
+//                           0.7.0: the same debounce and gestures (duet_gesture.h), HOST_BEAT, OLED_TEXT, RGB and
+//                           BOARD_QUERY (all LiveChain's), the LED colour decided by the same LiveChain::led_update,
+//                           and at boot the plug-in third_below in C, as the sketch (so a button take has harmony).
+//                           There is no screen (BOARD_STATE oled_hw 0, drawn_crc 0) and no LED to write to.
+//                           0.7.0 stage 2: the speaker stream (SPK_CTRL, SPK_DATA, SPK_STATE) runs the board's
+//                           own SpkStream (duet_stream.h) into the counting sink at the speaker's pace, so its ring,
+//                           counters, CRC, priming, underruns and gain are the board's; the sink's own sink_crc /
+//                           sink_peak (INFO) are of what came out after the gain.
+//   board_sim --live --mic-melody   the unwired "real microphone" plays the fake melody instead of silence (INFO
+//                           sim_mic=melody), so a take started by the simulated button has notes.
 #include <errno.h>
 #include <poll.h>
 #include <stdio.h>
@@ -25,6 +39,7 @@
 #include <unistd.h>
 
 #include <chrono>
+#include <deque>
 
 #include "DuetCore.h"
 #include "jitter_buffer.h"  // from firmware/duet_base_audio (includes its config.h)
@@ -163,6 +178,9 @@ static const int SPK_PIN_BCLK = 4, SPK_PIN_LRC = 5, SPK_PIN_DIN = 6;
 static const uint32_t MIC_RATE = PT_SAMPLE_RATE, SPK_RATE = SY_PLAY_RATE;
 
 static LiveChain g_chain;
+static bool g_mic_melody = false;  // --mic-melody
+static uint32_t g_last_rx_ms = 0;
+static bool g_rx_seen = false;
 static LiveVoice g_voice;
 static bool g_hops_running = false, g_sink_up = false;
 static uint32_t g_epoch_seen = 0;
@@ -177,21 +195,63 @@ static Clock::time_point blk_due(uint64_t n) {
 
 static size_t live_info_sim(char* buf, size_t cap, void*) {
   LiveInfoFacts f{"sim", 0, 0, 0, 0, 0, 0, -1, 0, 0, MIC_RATE, SPK_RATE,
-                  {MIC_PIN_BCLK, MIC_PIN_WS, MIC_PIN_SD}, {SPK_PIN_BCLK, SPK_PIN_LRC, SPK_PIN_DIN}};
+                  {MIC_PIN_BCLK, MIC_PIN_WS, MIC_PIN_SD}, {SPK_PIN_BCLK, SPK_PIN_LRC, SPK_PIN_DIN},
+                  0 /* oled_addr: the simulator has no screen, INFO oled=0 */, DUET_LIVE_CAP, STREAM_FS};
   size_t n = live_info_head(buf, cap, f);
-  char tmp[96];
-  snprintf(tmp, sizeof(tmp), ";chip=sim;sim=1;sink_blocks=%u;sink_peak=%u;sink_crc=%08x",
-           (unsigned)g_voice.blocks.load(), (unsigned)g_sink_peak, (unsigned)g_sink_crc);
-  return info_append(buf, cap, n, tmp);
+  // 0.7.0: one field per append, in order of need (the checks read sim and sink_peak), so a long head drops the
+  // least needed ones whole instead of all of them at once
+  char tmp[64];
+  n = info_append(buf, cap, n, ";sim=1");
+  snprintf(tmp, sizeof(tmp), ";sink_peak=%u", (unsigned)g_sink_peak);
+  n = info_append(buf, cap, n, tmp);
+  if (g_mic_melody) n = info_append(buf, cap, n, ";sim_mic=melody");
+  snprintf(tmp, sizeof(tmp), ";sink_blocks=%u", (unsigned)g_voice.blocks.load());
+  n = info_append(buf, cap, n, tmp);
+  snprintf(tmp, sizeof(tmp), ";sink_crc=%08x", (unsigned)g_sink_crc);
+  n = info_append(buf, cap, n, tmp);
+  return info_append(buf, cap, n, ";chip=sim");
 }
 
 static void live_hw(LiveHw* hw, void*) {
   hw->mic_up = g_chain.want_mic();  // the unwired "real microphone" is up as soon as it is asked for
-  hw->spk_up = g_chain.singing();   // the sink starts at once
+  hw->spk_up = g_chain.speaker_wanted();  // the sink starts at once
   hw->error = false;
+  hw->rx_pending = 0;  // stdin is read whole every pass
+  hw->spk_short = 0;
 }
 
-static void live_frame(const Frame& f, void*) { g_chain.on_frame(f); }  // LIVE_CTRL, SYNTH_NOTE; the rest is ignored
+static bool g_button = false;  // the simulated button's level (SIM_BUTTON): true = pressed
+// SIM_BUTTON levels wait here and each is held at least SIM_BTN_HOLD_MS of simulator time. Without the queue, two
+// frames that reach the simulator in one read (the host process was late, or the simulator was blocked writing)
+// would give a press of 0 ms that the 25 ms debounce never sees: a lost click that only the simulator has (on the
+// board the button is a level sampled every 10 ms; frame timing does not exist there). Frames that arrive normally
+// (a person's clicks: 50 ms and more apart) are applied at once, unchanged.
+static const uint32_t SIM_BTN_HOLD_MS = 30;
+static std::deque<bool> g_btn_q;
+static uint32_t g_btn_hold_until = 0;
+static uint32_t sim_ms();
+static void button_pump() {
+  const uint32_t now = sim_ms();
+  if (!g_btn_q.empty() && (int32_t)(now - g_btn_hold_until) >= 0) {
+    g_chain.button(now, g_button);  // the old level sampled once more at its full length, so the debounce takes it
+    g_button = g_btn_q.front();
+    g_btn_q.pop_front();
+    g_btn_hold_until = now + SIM_BTN_HOLD_MS;
+  }
+  g_chain.button(now, g_button);
+}
+static uint32_t sim_ms() {
+  static const auto t0 = Clock::now();
+  return (uint32_t)std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - t0).count();
+}
+static void live_frame(const Frame& f, void*) {
+  if (f.type == T_SIM_BUTTON) {  // the simulator's stand-in for GPIO21
+    g_btn_q.push_back(f.payload[0] != 0);
+    button_pump();
+    return;
+  }
+  g_chain.on_frame(f);  // LIVE_CTRL, SYNTH_NOTE, TAKE_CTRL; the rest is ignored
+}
 
 static void sink_play(const int16_t* lr) {
   for (int i = 0; i < 2 * SY_PLAY_BLOCK; ++i) {
@@ -204,8 +264,9 @@ static void sink_play(const int16_t* lr) {
 // What the board's microphone and speaker tasks do, on the steady clock. Call every pass.
 static void live_tick() {
   const auto now = Clock::now();
-  // microphone: one hop per 16 ms from the moment the source (re)started
-  if (g_chain.listening()) {
+  button_pump();
+  // microphone: one hop per 16 ms from the moment the source (re)started (LIVE_CTRL listening or a take recording)
+  if (g_chain.source_on()) {
     if (!g_hops_running || g_chain.epoch() != g_epoch_seen) {
       g_hops_running = true;
       g_epoch_seen = g_chain.epoch();
@@ -213,9 +274,18 @@ static void live_tick() {
       g_hop_n = 0;
     }
     static int32_t silence[PT_HOP];  // a real microphone that is not wired
-    while (g_chain.listening() && g_chain.epoch() == g_epoch_seen && Clock::now() >= hop_due(g_hop_n + 1)) {
-      if (g_chain.fake()) g_chain.hop_fake();
-      else g_chain.hop_raw(silence);
+    static int32_t raw[PT_HOP];
+    static int16_t h16[PT_HOP];
+    while (g_chain.source_on() && g_chain.epoch() == g_epoch_seen && Clock::now() >= hop_due(g_hop_n + 1)) {
+      if (g_chain.source_fake()) {
+        g_chain.hop_fake();
+      } else if (g_mic_melody) {  // --mic-melody: the fake melody as 32-bit I2S words, from the source's start
+        fake16_fill((uint32_t)g_hop_n * PT_HOP, h16, PT_HOP);
+        for (int i = 0; i < PT_HOP; ++i) raw[i] = (int32_t)h16[i] * 65536;
+        g_chain.hop_raw(raw);
+      } else {
+        g_chain.hop_raw(silence);
+      }
       ++g_hop_n;
     }
   } else {
@@ -223,7 +293,7 @@ static void live_tick() {
   }
   // speaker: the counting sink
   static int16_t lr[2 * SY_PLAY_BLOCK];
-  const bool want = g_chain.singing();
+  const bool want = g_chain.speaker_wanted();
   if (want && !g_sink_up) {
     g_sink_up = true;
     g_voice.start();
@@ -232,32 +302,60 @@ static void live_tick() {
   }
   if (g_sink_up && want) {
     while (Clock::now() >= blk_due(g_blk_n + 1)) {
-      g_voice.block(lr, g_chain.gain());
+      bool have = false;
+      if (g_chain.take_state() == TS_PLAYING) {
+        if (!g_chain.play_block(lr)) break;
+        have = true;
+      } else if (g_chain.singing()) {
+        g_voice.block(lr, g_chain.gain());
+        have = true;
+      } else if (g_voice.tail_block(lr, g_chain.out_gain())) {  // the synth's stop fade under the stream
+        have = true;
+      }
+      // 0.7.0 stage 2: the Mac's stream, the board's own SpkStream (same ring, counters, CRC, gain, mix)
+      const bool muted = g_chain.stream_muted();
+      if (g_voice.stream.wants_output(muted)) {
+        if (!have) memset(lr, 0, sizeof(lr));
+        g_voice.stream.mix(lr, SY_PLAY_BLOCK, muted);
+        have = true;
+      }
+      if (!have) break;  // the take just ended: the stop path runs on the next pass
       sink_play(lr);
       ++g_blk_n;
     }
   } else if (g_sink_up && !want) {
     g_voice.begin_stop();
-    while (g_voice.stop_block(lr, g_chain.gain())) sink_play(lr);
+    while (g_voice.stop_block(lr, g_chain.out_gain())) sink_play(lr);
     g_sink_up = false;
   } else {
     g_voice.drop_pending();
   }
+  // the LED colour the board would show (nothing to write it to here; BOARD_STATE reports it)
+  const uint32_t ms = sim_ms();
+  g_chain.led_update(ms, g_rx_seen && ms - g_last_rx_ms < 1000, false);
 }
 
 static int live_timeout_ms() {
   auto next = Clock::now() + std::chrono::milliseconds(20);
-  if (g_chain.listening() && g_hops_running && hop_due(g_hop_n + 1) < next) next = hop_due(g_hop_n + 1);
+  if (g_chain.source_on() && g_hops_running && hop_due(g_hop_n + 1) < next) next = hop_due(g_hop_n + 1);
   if (g_sink_up && blk_due(g_blk_n + 1) < next) next = blk_due(g_blk_n + 1);
-  if (g_chain.listening() && !g_hops_running) return 0;
+  if (g_chain.source_on() && !g_hops_running) return 0;
+  if (!g_btn_q.empty()) {  // a queued button level is due
+    const int32_t ms = (int32_t)(g_btn_hold_until - sim_ms());
+    if (ms <= 0) return 0;
+    if (Clock::now() + std::chrono::milliseconds(ms) < next) next = Clock::now() + std::chrono::milliseconds(ms);
+  }
   const auto wait = std::chrono::duration_cast<std::chrono::microseconds>(next - Clock::now()).count();
   return wait <= 0 ? 0 : (int)((wait + 999) / 1000);
 }
 
 static int live_main() {
-  g_engine.begin(write_all, now_us, live_info_sim, nullptr, "duet_live", "0.3.0");
+  g_engine.begin(write_all, now_us, live_info_sim, nullptr, "duet_live", DUET_LIVE_VERSION);
   g_engine.set_passthrough(live_frame, nullptr);
+  g_engine.configure_local(H_THIRD_BELOW, 0, 4);  // the sketch's boot default; the Mac's CONFIG replaces it
   g_chain.begin(&g_engine, &g_voice, live_hw, nullptr);
+  g_chain.button_begin(false);
+  g_chain.button(sim_ms(), false);  // the chain's clock starts now
   static uint8_t buf[4096];
   struct pollfd pfd = {0, POLLIN, 0};
   for (;;) {
@@ -267,7 +365,12 @@ static int live_main() {
       ssize_t n = ::read(0, buf, sizeof(buf));
       if (n < 0 && errno != EINTR) return 1;
       if (n == 0) return 0;  // stdin closed: the host is done
-      if (n > 0) g_engine.feed(buf, (size_t)n);
+      if (n > 0) {
+        g_last_rx_ms = sim_ms();
+        g_rx_seen = true;
+        button_pump();  // the chain's clock is current for the frames' time-to-live
+        g_engine.feed(buf, (size_t)n);
+      }
     } else {
       g_engine.idle();
     }
@@ -281,8 +384,10 @@ int main(int argc, char** argv) {
       g_audio = false;
     } else if (strcmp(argv[k], "--live") == 0) {
       g_live = true;
+    } else if (strcmp(argv[k], "--mic-melody") == 0) {
+      g_mic_melody = true;
     } else {
-      fprintf(stderr, "usage: board_sim [--no-audio | --live]\n");
+      fprintf(stderr, "usage: board_sim [--no-audio | --live [--mic-melody]]\n");
       return 2;
     }
   }

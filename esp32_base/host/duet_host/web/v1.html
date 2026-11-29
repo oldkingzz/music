@@ -1,0 +1,361 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Duet 1.0</title>
+<style>
+:root {
+  /* light is the only theme; every text/background pair here is >= 4.5:1 (checked in host/tests/v1_ui_test.js) */
+  --bg: #f6f7fa;
+  --panel: #ffffff;
+  --panel2: #f3f5f9;
+  --line: #d5dbe8;
+  --line2: #aab3c5;    /* control borders */
+  --ink: #131b2e;
+  --muted: #5a657d;
+  --faint: #5a657d;    /* secondary text uses the same grey, never a smaller size */
+  --accent: #1f4fbf;   /* the one accent: Play, the chosen prism, the chart selection, focus rings */
+  --accent-ink: #ffffff;
+  --accent-soft: #e8eefb;
+  --warn: #b3261e;
+  --ok: #1e7a4c;
+  --tension: #131b2e;  /* the tension line in the chart */
+  --tension-hi: #c8382a; /* its segments above 0.6, and the scene's tension ring when tension is high */
+  --surprise: #5a657d;
+  --threshold: #8a93a5;
+  --sel: rgba(31, 79, 191, 0.12);
+  /* one colour per part; the same colours mark the rings, the stem toggles and the legends */
+  --s-melody: #a15c00;
+  --s-harmony: #2a6fdb;
+  --s-chords: #0c7c6f;
+  --s-bass: #7b3fc4;
+  --s-source: #646d80;
+  --s-air: #858ea0;
+  --text-font: "PingFang SC", "Hiragino Sans GB", system-ui, -apple-system, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Monaco, monospace;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { -webkit-text-size-adjust: 100%; color-scheme: light; }
+body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--text-font); font-size: 16px; line-height: 1.45; }
+button, input, select { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.num { font-variant-numeric: tabular-nums; }
+h2 { font-size: 13px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 0 0 8px; }
+h3 { font-size: 15px; font-weight: 600; color: var(--ink); margin: 0 0 6px; }
+.help { color: var(--muted); font-size: 13px; margin: 6px 0 0; }
+
+.btn { border: 1px solid var(--line2); background: var(--panel); border-radius: 7px; padding: 6px 12px; cursor: pointer;
+       transition: background-color .15s, border-color .15s; text-align: left; }
+.btn:hover:not(:disabled) { border-color: var(--muted); }
+.btn:disabled { opacity: .45; cursor: default; }
+.btn[aria-busy="true"] { cursor: progress; }
+.btn[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
+.btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+.seg { display: inline-flex; border: 1px solid var(--line2); border-radius: 7px; overflow: hidden; background: var(--panel); }
+.seg button { border: 0; background: transparent; padding: 5px 11px; cursor: pointer; color: var(--muted); }
+.seg button:focus-visible { outline-offset: -2px; }   /* .seg clips anything outside */
+.seg button[aria-pressed="true"] { background: var(--ink); color: #ffffff; }
+.seg button:disabled { opacity: .45; cursor: default; }
+
+/* ---- top bar */
+.top { display: flex; align-items: center; gap: 18px; padding: 12px 18px; border-bottom: 1px solid var(--line); flex-wrap: wrap; background: var(--panel); }
+.brand { font-size: 21px; font-weight: 700; letter-spacing: -.01em; margin: 0; white-space: nowrap; }
+.tagline { color: var(--muted); margin: 0; flex: 1 1 320px; min-width: 0; }
+.status { display: flex; align-items: center; gap: 8px; font-size: 14px; min-width: 0; max-width: 460px; }
+.status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--line2); flex: none; }
+.status[data-state="busy"] .status-dot { background: var(--accent); animation: blink 1s ease-in-out infinite; }
+.status[data-state="ready"] .status-dot { background: var(--ok); }
+.status[data-state="error"] .status-dot { background: var(--warn); }
+.status[data-state="error"] { color: var(--warn); }
+@keyframes blink { 50% { opacity: .3; } }
+
+/* ---- the three columns and the bottom row */
+/* left and right columns span all three rows; the 1fr row soaks up their height, so the scene and the chart
+   stay at their own height in the centre column and the chart sits right under the scene */
+.grid { display: grid; gap: 14px; padding: 14px 18px 22px; align-items: start;
+        grid-template-columns: 290px minmax(0, 1fr) 320px;
+        grid-template-rows: auto auto 1fr;
+        grid-template-areas: "in scene now" "in chart now" "in dev now"; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; min-width: 0; }
+.col { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.a-in { grid-area: in; } .a-scene { grid-area: scene; } .a-now { grid-area: now; } .a-chart { grid-area: chart; } .a-dev { grid-area: dev; }
+@media (max-width: 899px) {
+  .grid { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; grid-template-areas: "scene" "chart" "in" "now" "dev"; padding: 12px 16px 20px; }
+}
+
+/* ---- input */
+.drop { border: 1px dashed var(--line2); border-radius: 8px; padding: 16px 10px; text-align: center; color: var(--muted); }
+.drop[data-over="true"] { border-color: var(--accent); color: var(--ink); background: var(--sel); }
+.drop .btn { margin-top: 8px; text-align: center; }
+.file-input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.stack { display: flex; flex-direction: column; gap: 6px; }
+.row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mic-time { color: var(--muted); }
+.keys-canvas { display: block; width: 100%; height: 92px; border-radius: 6px; background: var(--line); touch-action: none; }
+
+/* ---- scene */
+.scene-wrap { position: relative; border-radius: 8px; overflow: hidden; background: #f8fafd; border: 1px solid var(--line); }
+.scene-canvas { display: block; width: 100%; height: clamp(320px, 54vh, 470px); touch-action: none; cursor: grab; }
+.readout { position: absolute; left: 12px; top: 10px; display: flex; flex-wrap: wrap; gap: 4px 18px; pointer-events: none;
+           max-width: calc(100% - 24px);
+           background: rgba(255, 255, 255, .9); border: 1px solid var(--line); border-radius: 7px; padding: 6px 10px; }
+.readout div { display: flex; flex-direction: column; }
+.readout .lab { font-size: 13px; color: var(--muted); }
+.readout .val { font-size: 18px; font-weight: 600; }
+.transport { display: flex; align-items: center; gap: 12px; margin-top: 10px; flex-wrap: wrap; }
+.play { min-width: 92px; text-align: center; }
+.stems { display: flex; gap: 6px; flex-wrap: wrap; }
+.stem { padding: 4px 10px 4px 8px; border-left-width: 4px; font-size: 14px; }
+.stem[aria-pressed="false"] { color: var(--muted); text-decoration: line-through; }
+.stem[data-solo="true"] { background: var(--accent-soft); }
+#stem-melody { border-left-color: var(--s-melody); } #stem-harmony { border-left-color: var(--s-harmony); }
+#stem-chords { border-left-color: var(--s-chords); } #stem-bass { border-left-color: var(--s-bass); }
+#stem-source { border-left-color: var(--s-source); } #stem-air { border-left-color: var(--s-air); }
+
+/* ---- now */
+.prisms { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.prism { display: flex; flex-direction: column; gap: 2px; padding: 7px 9px; min-height: 58px; }
+.prism .pt { font-weight: 600; }
+.prism .pd { font-size: 13px; color: var(--muted); line-height: 1.3; }
+.prism[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.prism[aria-pressed="true"] .pd { color: var(--accent-ink); }
+.pad-box { display: grid; grid-template-columns: 18px 1fr; grid-template-rows: 1fr 18px; gap: 4px; }
+.pad-y { grid-column: 1; grid-row: 1; writing-mode: vertical-rl; transform: rotate(180deg); font-size: 13px; color: var(--muted);
+         display: flex; justify-content: space-between; align-items: center; }
+.pad-x { grid-column: 2; grid-row: 2; font-size: 13px; color: var(--muted); display: flex; justify-content: space-between; }
+.pad-canvas { grid-column: 2; grid-row: 1; display: block; width: 100%; height: 190px; border-radius: 6px; touch-action: none; cursor: crosshair;
+              background: var(--panel); border: 1px solid var(--line); }
+details.fine summary { cursor: pointer; color: var(--muted); font-size: 14px; }
+.sliders { display: grid; grid-template-columns: auto 1fr 64px; gap: 4px 8px; align-items: center; margin-top: 8px; font-size: 14px; }
+.sliders input[type=range] { width: 100%; accent-color: var(--accent); }
+.sliders output { text-align: right; color: var(--muted); }
+.sliders select { background: var(--panel); border: 1px solid var(--line2); border-radius: 5px; padding: 1px 4px; }
+.fb { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.fb .btn { text-align: center; font-weight: 600; padding: 8px; }
+.curve-canvas { display: block; width: 100%; height: 70px; margin-top: 8px; }
+.hold-range { color: var(--accent); }
+
+/* ---- chart and device */
+.chart-canvas { display: block; width: 100%; height: 150px; touch-action: none; cursor: col-resize; }
+.legend { display: flex; gap: 16px; font-size: 13px; color: var(--muted); flex-wrap: wrap; margin-bottom: 4px; }
+.sw { display: inline-block; width: 16px; height: 3px; vertical-align: middle; margin-right: 6px; border-radius: 2px; }
+/* the tension swatch shows both parts of the line: dark, and red above 0.6 */
+.sw-t { background: linear-gradient(90deg, var(--tension) 50%, var(--tension-hi) 50%); } .sw-s { background: var(--surprise); height: 1px; }
+.dev { display: flex; gap: 12px; align-items: flex-start; flex-wrap: wrap; }
+/* the OLED stays black with white pixels (it imitates the real screen), in a light bezel */
+.oled-canvas { box-sizing: content-box; width: 256px; height: 128px; display: block; image-rendering: pixelated; border: 6px solid #e4e8f0; outline: 1px solid var(--line); border-radius: 4px; background: #000; }
+.servo-canvas { width: 120px; height: 84px; display: block; }
+.servo-out { text-align: center; color: var(--muted); font-size: 13px; }
+.dev-caption { color: var(--muted); font-size: 13px; margin: 8px 0 0; }
+.msg { color: var(--warn); font-size: 13px; margin: 6px 0 0; min-height: 0; }
+
+/* ---- welcome panel (使用说明 / Guide) */
+.welcome-back { position: fixed; inset: 0; background: rgba(19, 27, 46, .28); display: flex; align-items: flex-start; justify-content: center;
+                padding: 40px 16px; overflow-y: auto; z-index: 10; }
+.welcome { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; width: 100%; max-width: 760px; padding: 20px 24px 22px; }
+.welcome:focus { outline: none; }
+.welcome:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.w-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.w-title { font-size: 21px; font-weight: 700; margin: 0; color: var(--ink); text-transform: none; letter-spacing: normal; }
+.w-intro { margin: 0 0 14px; }
+.w-h { font-size: 13px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 18px 0 8px;
+       padding-top: 12px; border-top: 1px solid var(--line); }
+.w-steps { margin: 0; padding-left: 22px; }
+.w-steps li { margin: 0 0 6px; }
+.w-area { padding: 10px 0; border-bottom: 1px solid var(--line); }
+.w-area:last-child { border-bottom: 0; }
+.w-name { font-size: 15px; font-weight: 600; margin: 0 0 4px; }
+.w-what { margin: 0; }
+.w-try { margin: 4px 0 0; color: var(--muted); }
+.w-try b { color: var(--ink); font-weight: 600; }
+.w-notes { margin: 0; padding-left: 18px; color: var(--muted); }
+.w-notes li { margin: 0 0 4px; }
+</style>
+</head>
+<body>
+<header class="top" id="top">
+  <h1 class="brand" id="t-brand">Duet 1.0</h1>
+  <p class="tagline" id="t-tagline">放进一首歌或一段旋律，它会听出底下的和声，再按你此刻的状态重新编排。</p>
+  <div class="status" id="status" data-state="idle" role="status" aria-live="polite">
+    <span class="status-dot"></span><span id="status-text">正在连接…</span>
+  </div>
+  <button type="button" class="btn" id="guide-btn" aria-haspopup="dialog" aria-controls="welcome-panel">使用说明</button>
+  <div class="seg" role="group" id="lang-group" aria-label="语言 / Language">
+    <button type="button" id="lang-zh" aria-pressed="true">中文</button>
+    <button type="button" id="lang-en" aria-pressed="false">English</button>
+  </div>
+</header>
+
+<main class="grid" id="main-grid">
+  <!-- left: input -->
+  <section class="col a-in" aria-labelledby="t-in-h">
+    <div class="panel">
+      <h2 id="t-in-h">输入</h2>
+      <div class="drop" id="drop">
+        <div id="t-drop">把 WAV、MP3 或 .mid 乐谱文件拖到这里</div>
+        <button type="button" class="btn" id="file-btn">选择文件</button>
+        <input type="file" class="file-input" id="file-input" accept=".wav,.mp3,.flac,.m4a,.aiff,.ogg,.mid,.midi,audio/midi,audio/*" aria-labelledby="file-btn">
+      </div>
+      <h3 id="t-demos-h" style="margin-top:12px">示例</h3>
+      <div class="stack">
+        <button type="button" class="btn" id="demo-0" hidden>-</button>
+        <button type="button" class="btn" id="demo-1" hidden>-</button>
+        <button type="button" class="btn" id="demo-2" hidden>-</button>
+      </div>
+      <h3 id="t-mic-h" style="margin-top:12px">哼一段</h3>
+      <div class="row">
+        <button type="button" class="btn" id="mic-btn">开始录音</button>
+        <span class="mic-time num" id="mic-time"></span>
+      </div>
+      <p class="help" id="t-mic-help">对着麦克风哼或唱，最长 60 秒。</p>
+      <p class="msg" id="in-msg" role="alert"></p>
+    </div>
+    <div class="panel">
+      <h2 id="t-keys-h">电脑键盘弹奏</h2>
+      <canvas class="keys-canvas" id="keys-canvas" width="532" height="184" aria-label="键盘"></canvas>
+      <div class="row" style="margin-top:8px; justify-content: space-between">
+        <span id="keys-oct" class="num">八度 0</span>
+        <div class="seg" role="group" id="kv-group" aria-label="键盘的声音">
+          <button type="button" id="kv-061" aria-pressed="false">0.6.1 的声音</button>
+          <button type="button" id="kv-v1" aria-pressed="true">Duet 1.0</button>
+        </div>
+      </div>
+      <p class="help" id="t-keys-help">A S D F G H J K 弹从主音开始的音阶，W E T Y U 是黑键，Z / X 降低 / 升高一个八度。</p>
+    </div>
+  </section>
+
+  <!-- centre: the scene -->
+  <section class="panel a-scene" aria-labelledby="t-scene-h">
+    <h2 id="t-scene-h">和声观测台</h2>
+    <div class="scene-wrap">
+      <canvas class="scene-canvas" id="scene-canvas" width="1200" height="940" aria-label="和声观测台"></canvas>
+      <div class="readout" aria-live="off">
+        <div><span class="lab" id="t-ro-chord">和弦</span><span class="val" id="ro-chord">-</span></div>
+        <div><span class="lab" id="t-ro-key">调</span><span class="val" id="ro-key">-</span></div>
+        <div><span class="lab" id="t-ro-tempo">速度</span><span class="val num" id="ro-tempo">-</span></div>
+        <div><span class="lab" id="t-ro-time">位置</span><span class="val num" id="ro-time">-</span></div>
+      </div>
+    </div>
+    <p class="help" id="t-scene-help">拖动旋转，按住 ⌘ 滚动缩放，点环静音。</p>
+    <div class="transport">
+      <button type="button" class="btn primary play" id="play-btn" disabled>播放</button>
+      <div class="stems" role="group" id="stems-group" aria-label="声部">
+        <button type="button" class="btn stem" id="stem-melody" aria-pressed="true">旋律</button>
+        <button type="button" class="btn stem" id="stem-harmony" aria-pressed="true">和声</button>
+        <button type="button" class="btn stem" id="stem-chords" aria-pressed="true">和弦</button>
+        <button type="button" class="btn stem" id="stem-bass" aria-pressed="true">低音</button>
+        <button type="button" class="btn stem" id="stem-source" aria-pressed="true">原曲</button>
+        <button type="button" class="btn stem" id="stem-air" aria-pressed="true">环境声</button>
+      </div>
+    </div>
+    <p class="help" id="t-stems-help">点声部名静音，按住 Option 再点只听这一个。</p>
+  </section>
+
+  <!-- right: now -->
+  <section class="col a-now" aria-labelledby="t-now-h">
+    <div class="panel">
+      <h2 id="t-now-h">此刻</h2>
+      <h3 id="t-prisms-h">四种此刻：同一首曲子，换一种心情</h3>
+      <div class="prisms">
+        <button type="button" class="btn prism" id="prism-0" aria-pressed="false" hidden><span class="pt" id="prism-0-t">-</span><span class="pd" id="prism-0-d"></span></button>
+        <button type="button" class="btn prism" id="prism-1" aria-pressed="false" hidden><span class="pt" id="prism-1-t">-</span><span class="pd" id="prism-1-d"></span></button>
+        <button type="button" class="btn prism" id="prism-2" aria-pressed="false" hidden><span class="pt" id="prism-2-t">-</span><span class="pd" id="prism-2-d"></span></button>
+        <button type="button" class="btn prism" id="prism-3" aria-pressed="false" hidden><span class="pt" id="prism-3-t">-</span><span class="pd" id="prism-3-d"></span></button>
+      </div>
+      <h3 id="t-pad-h" style="margin-top:12px">手感板</h3>
+      <div class="pad-box">
+        <div class="pad-y"><span id="t-pad-y0">静</span><span id="t-pad-y">忙碌</span><span id="t-pad-y1">忙</span></div>
+        <canvas class="pad-canvas" id="pad-canvas" width="560" height="380" tabindex="0" aria-label="手感板"></canvas>
+        <div class="pad-x"><span id="t-pad-x0">冷</span><span id="t-pad-x">色温</span><span id="t-pad-x1">暖</span></div>
+      </div>
+      <p class="help" id="t-pad-help">拖动圆点：左右是冷暖，上下是从安静到忙碌。</p>
+      <details class="fine" id="fine" style="margin-top:8px">
+        <summary id="t-fine">细调</summary>
+        <div class="sliders">
+          <label for="sl-tempo" id="t-sl-tempo">速度</label><input type="range" id="sl-tempo" min="0.6" max="1.4" step="0.01" value="1"><output id="out-tempo" class="num">×1.00</output>
+          <label for="sl-transpose" id="t-sl-transpose">移调</label><input type="range" id="sl-transpose" min="-12" max="12" step="1" value="0"><output id="out-transpose" class="num">0</output>
+          <label for="sl-warmth" id="t-sl-warmth">温暖</label><input type="range" id="sl-warmth" min="0" max="1" step="0.01" value="0.5"><output id="out-warmth" class="num">50</output>
+          <label for="sl-perc" id="t-sl-perc">鼓点</label><input type="range" id="sl-perc" min="0" max="1" step="0.01" value="1"><output id="out-perc" class="num">100</output>
+          <label for="sl-density" id="t-sl-density">密度</label><input type="range" id="sl-density" min="0" max="1" step="0.01" value="0.5"><output id="out-density" class="num">50</output>
+          <label for="sl-space" id="t-sl-space">空间感</label><input type="range" id="sl-space" min="0" max="1" step="0.01" value="0.3"><output id="out-space" class="num">30</output>
+          <label for="sl-air" id="t-sl-air">环境声</label><input type="range" id="sl-air" min="0" max="1" step="0.01" value="0"><output id="out-air" class="num">0</output>
+          <label for="sel-airkind" id="t-sel-airkind">环境声种类</label>
+          <select id="sel-airkind"><option value="none" id="opt-air-none">无</option><option value="rain" id="opt-air-rain">雨</option><option value="room" id="opt-air-room">房间</option></select><span></span>
+        </div>
+      </details>
+    </div>
+    <div class="panel">
+      <h2 id="t-fb-h">告诉它</h2>
+      <div class="fb">
+        <button type="button" class="btn" id="like-btn" disabled>舒服</button>
+        <button type="button" class="btn" id="dislike-btn" disabled>换个味</button>
+      </div>
+      <canvas class="curve-canvas" id="curve-canvas" width="600" height="140" aria-label="学习曲线"></canvas>
+      <p class="help" id="fb-note">还没有反馈。</p>
+    </div>
+    <div class="panel">
+      <h2 id="t-ab-h">新旧对比</h2>
+      <div class="row">
+        <button type="button" class="btn" id="ab-btn" disabled>做对比</button>
+        <div class="seg" role="group" id="ab-group" aria-label="对比">
+          <button type="button" id="ab-061" aria-pressed="false" disabled>CDR 0.6.1</button>
+          <button type="button" id="ab-v1" aria-pressed="false" disabled>Duet 1.0</button>
+        </div>
+      </div>
+      <p class="help" id="t-ab-help">同一段旋律的两种做法；切换时从同一个位置接着放。</p>
+    </div>
+    <div class="panel">
+      <h2 id="t-hold-h">无限延展</h2>
+      <div class="row">
+        <button type="button" class="btn" id="hold-btn" disabled>延展这一段</button>
+        <button type="button" class="btn" id="hold-stop" hidden>回到整首</button>
+        <span class="hold-range num" id="hold-range"></span>
+      </div>
+      <p class="help" id="t-hold-help">在下方张力图上拖出几个小节，再按“延展这一段”。它会一遍遍循环，每一遍都换一点编排。</p>
+    </div>
+  </section>
+
+  <!-- bottom: tension chart -->
+  <section class="panel a-chart" aria-labelledby="t-chart-h">
+    <h2 id="t-chart-h">张力与意外</h2>
+    <div class="legend">
+      <span><span class="sw sw-t"></span><span id="t-leg-t">张力：和声想往前走的拉力</span></span>
+      <span><span class="sw sw-s"></span><span id="t-leg-s">意外：这个和弦有多出乎预料</span></span>
+    </div>
+    <canvas class="chart-canvas" id="chart-canvas" width="1600" height="340" aria-label="张力与意外"></canvas>
+  </section>
+
+  <!-- bottom right: device preview -->
+  <section class="panel a-dev" aria-labelledby="t-dev-h">
+    <h2 id="t-dev-h">设备预览</h2>
+    <div class="dev">
+      <canvas class="oled-canvas" id="oled-canvas" width="256" height="128" aria-label="屏幕"></canvas>
+      <div>
+        <canvas class="servo-canvas" id="servo-canvas" width="240" height="168" aria-label="舵机"></canvas>
+        <div class="num servo-out" id="servo-out">-</div>
+      </div>
+    </div>
+    <p class="dev-caption" id="dev-caption">预览。</p>
+  </section>
+</main>
+
+<!-- the welcome panel: shown on the first visit, reopened by the 使用说明 / Guide button; filled by v1_ui.js -->
+<div class="welcome-back" id="welcome" hidden>
+  <section class="welcome" id="welcome-panel" role="dialog" aria-modal="true" aria-labelledby="welcome-title" tabindex="-1">
+    <div class="w-top">
+      <h2 class="w-title" id="welcome-title">使用说明</h2>
+      <button type="button" class="btn" id="welcome-close">关闭</button>
+    </div>
+    <div id="welcome-body"></div>
+  </section>
+</div>
+
+<script src="/v1/static/v1_api.js"></script>
+<script src="/v1/static/v1_audio.js"></script>
+<script src="/v1/static/v1_scene.js"></script>
+<script src="/v1/static/v1_ui.js"></script>
+</body>
+</html>

@@ -482,10 +482,16 @@ class TestWebApp(unittest.TestCase):
 
     def test_01_page(self):
         self.assertTrue(self.s.assert_local)
-        st, h, data = self.h.req("GET", "/")
+        st, h, data = self.h.req("GET", "/dev")             # the developer panel ("/" is the customer's page)
         self.assertEqual(st, 200)
         self.assertTrue(h["Content-Type"].startswith("text/html"))
         self.assertIn(b"<html", data[:500].lower())
+        self.assertEqual(data, INDEX.read_bytes())
+        self.assertEqual(self.h.req("GET", "/index.html")[2], INDEX.read_bytes())
+        st, h, data = self.h.req("GET", "/")
+        self.assertEqual(st, 200)
+        self.assertTrue(h["Content-Type"].startswith("text/html"))
+        self.assertEqual(data, (INDEX.parent / "app.html").read_bytes())
         st, _, _ = self.h.req("GET", "/nothing")
         self.assertEqual(st, 404)
 

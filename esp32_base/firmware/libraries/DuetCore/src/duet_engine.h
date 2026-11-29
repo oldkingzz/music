@@ -57,6 +57,9 @@ class Engine {
   // as feed(): on a board with several tasks, feed(), idle() and this must be serialised by the caller (one lock),
   // because CONFIG (inside feed) replaces the plug-in and calls its start().
   int plugin_step(int i, float onset, int midi, float prev_dur);
+  // Choose a plug-in without a CONFIG frame (no reply is sent): the sketch calls it once at boot so the board's
+  // button gives melody + harmony before any Mac has connected. A later CONFIG replaces it. False = unknown id.
+  bool configure_local(uint8_t plugin, uint8_t tonic, uint8_t M);
 
   static const uint32_t STALE_US = 100000;  // 100 ms
 

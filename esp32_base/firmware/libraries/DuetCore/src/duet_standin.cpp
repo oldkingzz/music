@@ -47,6 +47,15 @@ void standin_mic_fill(uint32_t n0, int16_t* out, size_t count) {
   for (size_t i = 0; i < count; ++i) out[i] = standin_mic_sample(n0 + (uint32_t)i);
 }
 
+uint32_t crc32_bytes(uint32_t crc, const uint8_t* b, size_t n) {
+  uint32_t c = ~crc;
+  for (size_t i = 0; i < n; ++i) {
+    c ^= b[i];
+    for (int k = 0; k < 8; ++k) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u)));
+  }
+  return ~c;
+}
+
 uint32_t crc32_samples(uint32_t crc, const int16_t* x, size_t n) {
   uint32_t c = ~crc;
   for (size_t i = 0; i < n; ++i) {

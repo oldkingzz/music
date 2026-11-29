@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Duet</title>
+<link rel="stylesheet" href="/product/static/p_style.css">
+</head>
+<body>
+<div class="page">
+
+<header class="top" id="top">
+  <div class="top-row">
+    <div class="song">
+      <h1 id="song-title" class="song-title">Duet</h1>
+      <p id="song-meta" class="meta"></p>
+      <label id="song-pick-wrap" class="song-pick" hidden><span data-t="song_pick"></span> <select id="song-pick"></select></label>
+    </div>
+    <p class="ground" id="ground">
+      <span id="g-weekday"></span><span class="sep" aria-hidden="true">·</span><span id="g-time" class="g-time"></span><span class="sep" aria-hidden="true">·</span><span id="g-place"></span><span class="sep" aria-hidden="true">·</span><span id="g-weather"></span><span class="sep" aria-hidden="true">·</span><span id="g-dark"></span>
+    </p>
+    <div class="tools">
+      <div class="seg" role="group" id="lang-group">
+        <button type="button" id="lang-zh" data-t="lang_zh"></button><button type="button" id="lang-en" data-t="lang_en"></button>
+      </div>
+      <button type="button" id="insp-btn" class="btn" aria-expanded="false"></button>
+    </div>
+  </div>
+
+  <div class="switch-row">
+    <div class="sw sw-play">
+      <button type="button" id="play-btn" class="play-btn"></button>
+      <p id="gesture-hint" class="note" hidden data-t="gesture_hint"></p>
+    </div>
+    <div class="sw sw-voice">
+      <h2 class="sw-h" data-t="voice_h"></h2>
+      <div id="voice-sw" class="seg seg-voice" role="radiogroup"></div>
+      <p id="voice-note" class="note"></p>
+    </div>
+    <div class="sw sw-backing">
+      <h2 class="sw-h" data-t="backing_h"></h2>
+      <div id="backing-sw" class="seg seg-backing" role="radiogroup"></div>
+      <p id="backing-note" class="note"></p>
+    </div>
+    <div class="sw sw-tb" id="tb-wrap" hidden>
+      <h2 class="sw-h" data-t="tb_h"></h2>
+      <div id="tb-sw" class="seg seg-tb" role="radiogroup"></div>
+      <p id="tb-note" class="note"></p>
+    </div>
+  </div>
+</header>
+
+<section class="now" id="now">
+  <p class="now-line">
+    <span id="now-state" class="now-state"></span>
+    <span id="now-recipe" class="now-recipe"></span>
+    <span id="now-chord" class="now-chord"></span>
+    <span id="now-time" class="now-time"></span>
+  </p>
+  <div id="bar" class="bar" role="slider" tabindex="0" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+    <div id="bar-chorus" class="bar-chorus" hidden><span id="bar-chorus-label" class="bar-chorus-label" data-t="chorus_mark"></span></div>
+    <div id="bar-fill" class="bar-fill"></div>
+  </div>
+  <p id="now-source" class="note"></p>
+</section>
+
+<section class="insp" id="inspector" hidden>
+  <h2 class="insp-h" data-t="insp_h"></h2>
+  <div id="insp-plugins" class="insp-cols"></div>
+  <div class="insp-grid">
+    <div class="insp-block">
+      <h3 data-t="mixer_h"></h3>
+      <p class="note" data-t="mixer_note"></p>
+      <div id="mixer" class="mixer"></div>
+    </div>
+    <div class="insp-block">
+      <h3 data-t="tension_h"></h3>
+      <p class="note" data-t="tension_note"></p>
+      <canvas id="tension-canvas" class="tension-canvas"></canvas>
+      <p id="tension-empty" class="note" hidden data-t="tension_empty"></p>
+    </div>
+    <div class="insp-block">
+      <h3 data-t="api_h"></h3>
+      <table class="api-table"><tbody id="api-rows"></tbody></table>
+    </div>
+    <div class="insp-block">
+      <h3 data-t="srcs_h"></h3>
+      <div id="sources"></div>
+    </div>
+  </div>
+</section>
+
+<main class="main">
+  <div class="cards">
+    <article class="card" id="card-ground">
+      <h2 data-t="c1_t"></h2>
+      <p class="lead" data-t="c1_lead"></p>
+      <p id="c1-state" class="state"></p>
+      <p id="c1-suggest" class="state"></p>
+      <p id="c1-suggest-why" class="note"></p>
+      <div class="ctrls">
+        <button type="button" id="c1-use" class="btn" data-t="c1_use"></button>
+        <button type="button" id="c1-chime" class="btn" aria-pressed="true"></button>
+        <button type="button" id="c1-now" class="btn" data-t="c1_now"></button>
+        <button type="button" id="c1-rain" class="btn"></button>
+      </div>
+      <p class="note" data-t="c1_chime_note"></p>
+      <p class="why"><span class="why-k" data-t="why"></span> <span id="c1-why"></span></p>
+      <p class="why" id="c1-rain-why-wrap" hidden><span class="why-k" data-t="why"></span> <span id="c1-rain-why"></span></p>
+    </article>
+
+    <article class="card" id="card-small">
+      <h2 data-t="c2_t"></h2>
+      <p class="lead" data-t="c2_lead"></p>
+      <p id="c2-count" class="state"></p>
+      <div id="c2-marks" class="marks" role="img"></div>
+      <p id="c2-status" class="note"></p>
+      <div class="ctrls">
+        <button type="button" id="c2-done" class="btn" data-t="c2_done"></button>
+        <button type="button" id="c2-settle" class="btn" data-t="c2_settle"></button>
+      </div>
+      <p class="note" data-t="c2_shell"></p>
+      <p class="why"><span class="why-k" data-t="why"></span> <span id="c2-why"></span></p>
+    </article>
+
+    <article class="card" id="card-start">
+      <h2 data-t="c3_t"></h2>
+      <p class="lead" data-t="c3_lead"></p>
+      <div class="c3-body">
+        <button type="button" id="c3-btn" class="round-btn"><span data-t="c3_btn"></span></button>
+        <div class="c3-read">
+          <p id="c3-mode" class="state"></p>
+          <p id="c3-rate" class="state"></p>
+          <p id="c3-activity" class="note"></p>
+        </div>
+      </div>
+      <div class="ctrls">
+        <button type="button" id="c3-stop" class="btn" data-t="c3_stop"></button>
+        <label class="check"><input type="checkbox" id="c3-demo"> <span class="chip chip-demo" data-t="demo"></span> <span data-t="c3_demo"></span></label>
+      </div>
+      <p class="note" data-t="c3_activity_note"></p>
+      <p class="why"><span class="why-k" data-t="why"></span> <span id="c3-why"></span></p>
+    </article>
+
+    <article class="card" id="card-company">
+      <h2 data-t="c4_t"></h2>
+      <p class="lead" data-t="c4_lead"></p>
+      <div class="ctrls">
+        <button type="button" id="c4-good" class="btn" data-t="c4_good"></button>
+        <button type="button" id="c4-change" class="btn" data-t="c4_change"></button>
+      </div>
+      <p id="c4-count" class="note"></p>
+      <div id="c4-echo" class="echo" hidden>
+        <p class="note" data-t="c4_echo_lead"></p>
+        <p id="c4-echo-date" class="echo-date"></p>
+        <button type="button" id="c4-bring" class="btn" data-t="c4_bring"></button>
+      </div>
+      <p id="c4-no-echo" class="state" data-t="c4_no_echo"></p>
+      <p class="why"><span class="why-k" data-t="why"></span> <span id="c4-why"></span></p>
+    </article>
+  </div>
+
+  <aside class="device" id="device">
+    <h2 data-t="dev_h"></h2>
+    <canvas id="oled-canvas" class="oled" role="img"></canvas>
+    <div class="dev-row">
+      <span id="rgb-light" class="rgb" aria-hidden="true"></span>
+      <span id="rgb-text" class="note"></span>
+    </div>
+    <div class="dev-row">
+      <button type="button" id="dev-btn" class="dev-btn" data-t="dev_btn"></button>
+      <span class="note" data-t="dev_btn_note"></span>
+    </div>
+    <p class="note" data-t="synth_standin"></p>
+    <p id="dev-caption" class="caption" data-t="dev_caption"></p>
+    <p id="dev-fw" class="note"></p>
+  </aside>
+</main>
+
+</div>
+<script src="/product/static/p_text.js"></script>
+<script src="/product/static/p_core.js"></script>
+<script src="/product/static/p_api.js"></script>
+<script src="/product/static/p_audio.js"></script>
+<script src="/product/static/p_ui.js"></script>
+</body>
+</html>

@@ -17,6 +17,22 @@ her notes, runs the harmony plug-in and sings. /api/live/start, /set, /stop, /sc
 the fake microphone, the speaker off, volume 30. Disconnecting, connecting elsewhere and shutting the server down
 first tell the board LISTEN off and SING off (best effort).
 
+"录一段" (take mode of duet_live 0.4.0, INFO take=1): record her notes, then the board plays them back with Duet's
+harmony (the microphone is off while the speaker plays). /api/take/start (configures the plug-in first; with no
+link it connects to the board, target "auto"), /api/take/stop {play}, /api/take/play, /api/take/stop_play; the
+take's state is in /api/live/poll and /api/state (live.take). The board's button does the same; a take it starts
+shows up in the slow poll, which switches the page's fast poll on. Disconnecting and shutting down also stop a
+take (stop playback, stop recording without playing).
+Playback settings (duet_live 0.5.0, INFO take=2): /api/take/start and /api/take/play take "transpose" (semitones,
+-12..+12) and "tempo" (percent, 50..200, 100 = as recorded), integers, clamped into range; the board applies them to
+what it plays only (the stored take does not change) and live.take reports them (transpose, tempo). With a firmware
+before 0.5.0 they are ignored (sent as 0 / 100) and the reply's message says so; live.take_tt_available is false.
+
+Two pages: "/" is the customer's page (web/app.html: one button to record, the take drawn as notes, replay with
+pitch / speed); "/dev" (and "/index.html") is this developer panel (web/index.html). The customer's page draws a
+finished take from /api/take/current: her cleaned notes and Duet's note for each, as the board stores them (the
+Python mirror in take.py over the take's events this panel saw), plus "rev", which /api/live/poll also carries (take_rev).
+
 Standard library only (http.server); no web framework to install.
 """
 from __future__ import annotations
@@ -36,7 +52,7 @@ from typing import Optional
 
 import numpy as np
 
-from . import audio_notes, audio_stream, fake_audio, harmonizers, link as linkmod, proto, runlog
+from . import audio_notes, audio_stream, fake_audio, harmonizers, link as linkmod, proto, runlog, take
 from .blocks import BLOCKS, Context
 from .clips import SR, ClipError, ClipStore
 from .jobs import JobQueue
@@ -51,7 +67,7 @@ MAX_BOARD_SECONDS = 60          # longest recording from / playback to the board
 TWINKLE = [(0, 1), (0, 1), (7, 1), (7, 1), (9, 1), (9, 1), (7, 2), (5, 1), (5, 1), (4, 1), (4, 1), (2, 1), (2, 1), (0, 2)]
 
 # ---- the live chain (sketch duet_live)
-LIVE_DEFAULTS = {"fake": True, "sing": False, "volume": 30, "plugin": "third_below", "tonic": 0, "bpm": 120}
+LIVE_DEFAULTS = {"guard": 0, "fake": True, "sing": False, "volume": 30, "plugin": "third_below", "tonic": 0, "bpm": 120}
 LIVE_HISTORY = 2000                     # events kept for /api/live/poll
 LIVE_POLL_MAX = 500                     # events in one poll reply at most
 LIVE_STATE_KEYS = ("heard", "sung", "freq", "conf", "level", "cents", "hops", "heard_n", "sung_n", "spk_blocks",
@@ -61,6 +77,14 @@ SCALE_NOTE_S, SCALE_GAP_S, SCALE_VEL = 0.30, 0.06, 100
 MAX_LIVE_RECORD = 30                    # seconds
 LINK_WAIT_S = 3.0                       # how long a live request waits for another conversation with the board
 NO_LINK_LIVE = "还没有连接。先按“连板子”（板子要刷 duet_live），或者按“连模拟器（现场版）”。"
+# ---- take mode (duet_live 0.4.0)
+TAKE_DEFAULTS = {"melody": True, "harmony": True}
+TAKE_KEYS = ("state", "state_name", "result", "result_name", "notes", "raw_notes", "pos_ms", "dur_ms", "volume",
+             "fake", "melody", "harmony", "button", "transpose", "tempo")
+TAKE_IDLE = {"state": 0, "state_name": "idle", "result": 0, "result_name": "none", "notes": 0, "raw_notes": 0,
+             "pos_ms": 0, "dur_ms": 0, "volume": 30, "fake": False, "melody": True, "harmony": True, "button": False,
+             "transpose": 0, "tempo": 100}
+MAX_TAKE_AUTO_STOP = 60                 # seconds: the longest timed take (the fake-microphone test uses 8.03 s)
 
 
 class ApiError(RuntimeError):
@@ -80,6 +104,36 @@ def _int(v, lo: int, hi: int, what: str) -> int:
     if not lo <= n <= hi:
         raise ApiError(f"{what}要在 {lo} 到 {hi} 之间（收到 {n}）")
     return n
+
+
+def _int_clamped(v, lo: int, hi: int, what: str) -> int:
+    """An integer (a float with no fraction is fine), clamped into lo..hi; anything else is refused."""
+    try:
+        if isinstance(v, bool):
+            raise ValueError
+        f = float(v)
+        n = int(f)
+        if n != f:
+            raise ValueError
+    except (TypeError, ValueError, OverflowError):
+        raise ApiError(f"{what}要是整数（{lo} 到 {hi}；收到 {v!r}）")
+    return max(lo, min(hi, n))
+
+
+def _take_settings(body: dict) -> tuple:
+    """transpose (semitones) and tempo (percent) of a take's playback from a request body; absent = 0 / 100."""
+    tr = _int_clamped(body.get("transpose", 0), proto.TRANSPOSE_MIN, proto.TRANSPOSE_MAX, "移调（半音）")
+    tp = _int_clamped(body.get("tempo", proto.TEMPO_DEFAULT), proto.TEMPO_MIN, proto.TEMPO_MAX, "速度（%）")
+    return tr, tp
+
+
+def _settings_text(tr: int, tp: int) -> str:
+    parts = []
+    if tr:
+        parts.append(f"移调 {tr:+d} 半音")
+    if tp != proto.TEMPO_DEFAULT:
+        parts.append(f"速度 {tp}%")
+    return ("，" + "，".join(parts)) if parts else ""
 
 
 def _bool(v) -> bool:
@@ -110,6 +164,8 @@ class App:
         self.live_rec_busy = False
         self.scale_thread: Optional[threading.Thread] = None
         self.scale_stop = threading.Event()
+        self.auto_target = "auto"                        # what /api/take/start connects to when there is no link
+        self.take_timer: Optional[threading.Timer] = None
         self._live_reset()
         self.say("面板启动。还没有连接板子，也没有打开麦克风。")
 
@@ -123,6 +179,11 @@ class App:
             self.live_lost = 0
             self.live_seconds = 0.0
             self.live_events.clear()
+            self.take = dict(TAKE_IDLE)                  # the board's last TAKE_STATE (TAKE_KEYS)
+            self.take_rec: list = []                     # her HEARD_ON / HEARD_OFF of the take being recorded
+            # the last finished take (take_current); None = none seen on this link. take_rev: +1 whenever it changes
+            self.take_rev = getattr(self, "take_rev", 0) + (1 if getattr(self, "take_picture", None) else 0)
+            self.take_picture: Optional[dict] = None
 
     def say(self, text: str) -> None:
         self.events.appendleft({"time": time.strftime("%H:%M:%S"), "text": text})
@@ -144,6 +205,17 @@ class App:
                 # singing. Say "everything off" once, so the board matches the panel's safe defaults.
                 self._live_off_quiet(lk)
                 lk.live_clear()
+            if self.take_available():
+                # a take the board's button started before this connection keeps running: show it
+                try:
+                    # the default plug-in, so a take started later with the board's button has harmony too
+                    lk.configure(LIVE_DEFAULTS["plugin"], LIVE_DEFAULTS["tonic"], 4)
+                    lk.take_states.clear()
+                    t = lk.take_ctrl(proto.TK_CMD_QUERY)
+                    with self.live_lock:
+                        self._take_note_state(t)
+                except LinkError:
+                    pass
             what = "板子" if lk.kind == "board" else ("模拟器（现场版）" if lk.port == "sim-live" else "模拟器")
             self.say(f"连上{what}（{lk.port}）：固件 {info.get('fw')} {info.get('ver')}，协议版本 {info.get('proto')}")
             return self.link_state()
@@ -151,6 +223,7 @@ class App:
     def disconnect(self, quiet: bool = False) -> None:
         with self.link_lock:
             if self.link is not None:
+                self._take_off_quiet(self.link)          # a take records or plays: stop it (no playback)
                 self._live_off_quiet(self.link)          # never leave a speaker on
                 self._live_reset()
                 self.link.close()
@@ -312,13 +385,23 @@ class App:
                 app.link_lock.release()
         return _Held()
 
+    def _no_take_running(self) -> None:
+        """Real time and a take never run together: refuse while the board records or plays a take."""
+        self._live_pump()
+        st = self.take.get("state", 0)
+        if st == proto.TS_RECORDING:
+            raise ApiError("板子正在“录一段”。先按“停，放给我听”（或者等它放完），再用现场实时测试。")
+        if st == proto.TS_PLAYING:
+            raise ApiError("板子正在放录好的一段。先按“停止播放”，再用现场实时测试。")
+
     def _live_apply(self, lk: Link, wait_hw: bool = True, timeout: float = 1.0) -> dict:
         """Send the whole wanted gate state (never a partial one: live_ctrl's own defaults are listen off and
         volume 100). Returns the LIVE_STATE reply."""
         w = self.live
         try:
             st = lk.live_ctrl(listen=w["listen"], sing=w["sing"], fake=w["fake"], monitor=w["monitor"],
-                              volume=w["volume"], bpm=w["bpm"], wait_hw=wait_hw, timeout=timeout)
+                              volume=w["volume"], bpm=w["bpm"], guard=w.get("guard", 0), wait_hw=wait_hw,
+                              timeout=timeout)
         except LinkError as e:
             raise ApiError(f"板子没有回应现场的指令（{e}）。看看 USB 线，或者断开再连一次。")
         with self.live_lock:
@@ -356,11 +439,20 @@ class App:
         if lk is None or self.link_info.get("live") != "1":
             return
         with self.live_lock:
-            while True:
-                try:
-                    d = lk.live_notes.popleft()
-                except IndexError:
-                    break
+            # LIVE_NOTEs and TAKE_STATEs in the order they arrived: a take that starts recording or playing (also by
+            # the board's button) starts a new session of the table, after the notes that came before it
+            items = []
+            for dq, is_take in ((lk.take_states, True), (lk.live_notes, False)):
+                while True:
+                    try:
+                        items.append((dq.popleft(), is_take))
+                    except IndexError:
+                        break
+            items.sort(key=lambda it: it[0].get("rx_time", 0.0))      # stable: same time keeps that order
+            for d, is_take in items:
+                if is_take:
+                    self._take_note_state(d)
+                    continue
                 seq = int(d["seq"])
                 if self.live_last_seq is not None:
                     self.live_lost += (seq - ((self.live_last_seq + 1) & 0xFF)) & 0xFF
@@ -370,7 +462,11 @@ class App:
                 self.live_events.append({"n": self.live_n, "kind": kind, "kind_name": d.get("kind_name"), "midi": midi,
                                          "name": audio_notes.midi_name(midi), "vel": d.get("vel"),
                                          "t_ms": d.get("t_ms"), "fake": bool(d.get("fake")),
-                                         "from_host": bool(d.get("from_host")), "session": self.live_session})
+                                         "from_host": bool(d.get("from_host")), "take": bool(d.get("take")),
+                                         "session": self.live_session})
+                if d.get("take") and kind in (proto.LN_HEARD_ON, proto.LN_HEARD_OFF) and \
+                        self.take.get("state") == proto.TS_RECORDING:
+                    self.take_rec.append({"kind": kind, "midi": midi, "vel": d.get("vel", 0), "t_ms": d.get("t_ms")})
                 if kind == proto.LN_HEARD_ON:
                     self.live_now["her"] = midi
                 elif kind == proto.LN_HEARD_OFF and self.live_now["her"] == midi:
@@ -390,6 +486,72 @@ class App:
             if self.live["listen"] and "hops" in self.live_state:
                 self.live_seconds = round(int(self.live_state["hops"]) * proto.LIVE_HOP_MS / 1000.0, 2)
 
+    def _take_note_state(self, t: dict) -> None:
+        """A TAKE_STATE from the board (reply or not). Caller holds live_lock."""
+        old = self.take.get("state", 0)
+        new = {k: t[k] for k in TAKE_KEYS if k in t}
+        if new.get("state") == proto.TS_RECORDING and old != proto.TS_RECORDING:
+            self.take_rec = []
+        if old == proto.TS_RECORDING and new.get("state") in (proto.TS_IDLE, proto.TS_PLAYING):
+            self._take_freeze(new)
+        if new.get("state") in (proto.TS_RECORDING, proto.TS_PLAYING) and new["state"] != old:
+            self.live_events.clear()
+            self.live_session += 1
+            self.live_now = {"her": -1, "duet": -1}
+        if new.get("state") == proto.TS_IDLE and old != proto.TS_IDLE:
+            self.live_now = {"her": -1, "duet": -1}
+        self.take = new
+
+    def _take_freeze(self, t: dict) -> None:
+        """A recording ended: her notes as the board keeps them (the Python mirror of its stop: the events it sent,
+        cleanRecording, the plug-in over the cleaned notes, at the panel's plug-in / key / bpm). Caller holds
+        live_lock. The board closes a note still sounding at the stop and sends that OFF before the stop's state."""
+        if t.get("result") == proto.TR_KEPT:   # 0.7.0: an abortive take (no note, < 700 ms): the previous one stays
+            self.take_rec = []
+            return
+        notes = take.clean(take.notes_from_events(self.take_rec))
+        w = self.live
+        harm = take.harmonize(notes, w["plugin"], int(w["tonic"]) % 12, int(w["bpm"]))
+        self.take_picture = {
+            "notes": [{"midi": n["midi"], "name": audio_notes.midi_name(n["midi"]), "on_ms": n["on_ms"],
+                       "off_ms": n["off_ms"], "duet": h, "duet_name": audio_notes.midi_name(h) if h >= 0 else None}
+                      for n, h in zip(notes, harm)],
+            "dur_ms": notes[-1]["off_ms"] if notes else 0,
+            "plugin": w["plugin"], "tonic": int(w["tonic"]) % 12, "key": audio_notes.PC_NAMES[int(w["tonic"]) % 12],
+            "bpm": int(w["bpm"]), "board_notes": t.get("notes"),
+        }
+        self.take_rec = []
+        self.take_rev += 1
+
+    def take_current(self) -> dict:
+        """The last finished take as the board stores it: her cleaned notes (recorded timeline) and Duet's note for
+        each (-1 = none). seen is False when the board may hold a take this panel did not see being recorded (it
+        was recorded before this connection): then notes is empty."""
+        self._live_pump()
+        with self.live_lock:
+            pic, t, rev = self.take_picture, dict(self.take), self.take_rev
+        out = {"rev": rev, "state": t.get("state", 0), "result": t.get("result", 0),
+               "transpose": t.get("transpose", 0), "tempo": t.get("tempo", proto.TEMPO_DEFAULT),
+               "board_notes": t.get("notes", 0), "seen": pic is not None,
+               "notes": [], "dur_ms": 0, "plugin": None, "tonic": None, "key": None, "bpm": None}
+        if pic is not None:
+            out.update({k: v for k, v in pic.items() if k != "board_notes"})
+            out["matches_board"] = pic["board_notes"] == len(pic["notes"])
+        return out
+
+    def take_available(self) -> bool:
+        return self.live_available() and take.level(self.link_info) >= 1
+
+    def take_tt_available(self) -> bool:
+        """The firmware plays a take transposed / at another tempo (duet_live 0.5.0, INFO take=2)."""
+        return self.take_available() and take.level(self.link_info) >= 2
+
+    def _take_tt_or_default(self, tr: int, tp: int) -> tuple:
+        """The settings to send: as asked, or 0 / 100 (and a note) on a firmware before 0.5.0."""
+        if self.take_tt_available() or (tr, tp) == (0, proto.TEMPO_DEFAULT):
+            return tr, tp, ""
+        return 0, proto.TEMPO_DEFAULT, "（这个固件还不会移调、变速，按原样放；要刷 duet_live 0.5.0）"
+
     def live_summary(self) -> dict:
         """The small live object of /api/state."""
         self._live_pump()
@@ -399,8 +561,11 @@ class App:
         return {"available": avail, "running": bool(avail and w["listen"] and not lk.error),
                 "firmware": self.link_info.get("fw") if lk is not None else None,
                 "source": "fake" if w["fake"] else "mic", "sing": bool(w["sing"]), "volume": w["volume"],
+                "guard": w.get("guard", 0),
                 "plugin": w["plugin"], "tonic": w["tonic"],
-                "scale_busy": bool(th is not None and th.is_alive()), "recording": self.live_rec_busy}
+                "scale_busy": bool(th is not None and th.is_alive()), "recording": self.live_rec_busy,
+                "take_available": self.take_available(), "take_tt_available": self.take_tt_available(),
+                "take": dict(self.take)}
 
     def live_poll(self, since: int = 0) -> dict:
         out = self.live_summary()
@@ -413,7 +578,8 @@ class App:
                 st["sung_name"] = audio_notes.midi_name(int(st["sung"]))
             events = [e for e in self.live_events if e["n"] > since][-LIVE_POLL_MAX:]
             now = dict(self.live_now)
-            out.update(next=self.live_n, lost=self.live_lost, seconds=self.live_seconds, session=self.live_session)
+            out.update(next=self.live_n, lost=self.live_lost, seconds=self.live_seconds, session=self.live_session,
+                       take_rev=self.take_rev)
         now["her_name"] = audio_notes.midi_name(now["her"])
         now["duet_name"] = audio_notes.midi_name(now["duet"])
         info = self.link_info if lk is not None else {}
@@ -432,9 +598,11 @@ class App:
             raise ApiError(f"没有叫 {plugin} 的和声模型")
         tonic = _int(body.get("tonic", LIVE_DEFAULTS["tonic"]), 0, 11, "调")
         bpm = _int(body.get("bpm", LIVE_DEFAULTS["bpm"]), 30, 255, "速度（每分钟拍数）")
+        self.live["guard"] = _int(body.get("guard", 0), 0, 100, "门限（负多少分贝）")
         self._scale_cancel()                      # its notes would mix into the new session's numbering
         with self._hold_link():
             lk = self._need_live()
+            self._no_take_running()
             # 1. listen off first: a start while listening has no rising edge otherwise, and the board's
             #    reply to this comes after every event of the old session (the stream is in order).
             self.live.update(listen=False, monitor=False, fake=fake, sing=sing, volume=volume, plugin=plugin,
@@ -471,10 +639,15 @@ class App:
     def live_set(self, body: dict) -> dict:
         with self._hold_link():
             lk = self._need_live()
+            if _bool(body.get("sing", False)):
+                self._no_take_running()
             changed = []
             if "sing" in body:
                 self.live["sing"] = _bool(body["sing"])
                 changed.append("喇叭" + ("打开" if self.live["sing"] else "关上"))
+            if "guard" in body:
+                self.live["guard"] = _int(body["guard"], 0, 100, "门限（负多少分贝）")
+                changed.append(f"门限 -{self.live['guard']} dB" if self.live["guard"] else "门限关")
             if "volume" in body:
                 self.live["volume"] = _int(body["volume"], 0, 100, "音量")
                 changed.append(f"音量 {self.live['volume']}")
@@ -505,6 +678,7 @@ class App:
     def live_scale(self) -> dict:
         with self._hold_link():
             lk = self._need_live()
+            self._no_take_running()
             if not self.live["sing"]:
                 raise ApiError("先勾上“板子的喇叭出声”，再放音阶。喇叭关着时板子不出声。")
             th = self.scale_thread
@@ -603,6 +777,156 @@ class App:
         self.say(f"录好了：{meta['id']}，{summary}")
         return meta
 
+    # ------------------------------------------------------------ take mode (duet_live 0.4.0)
+    def _need_take(self, connect: bool = False) -> Link:
+        """The link to a firmware with take mode. connect: with no link (or a broken one), connect first."""
+        if connect and (self.link is None or self.link.error):
+            try:
+                self.connect(self.auto_target)
+            except Exception as e:           # LinkError, or pyserial's error when the port is busy
+                raise ApiError(f"没找到板子，或者连不上（{e}）。插好 USB 线再按一次；不接板子也能试：在“设置和测试”里连模拟器（现场版）。")
+        lk = self._need_live()
+        if not self.take_available():
+            fw = f"{self.link_info.get('fw') or '?'} {self.link_info.get('ver') or ''}".strip()
+            raise ApiError(f"板子上的固件（{fw}）还不会“录一段”。要刷 duet_live 0.4.0（见“设置和测试”最后一行）。")
+        return lk
+
+    def _take_ctrl(self, lk: Link, cmd: int, **kw) -> dict:
+        try:
+            t = lk.take_ctrl(cmd, **kw)
+        except LinkError as e:
+            raise ApiError(f"板子没有回应“录一段”的指令（{e}）。看看 USB 线，或者断开再连一次。")
+        self._live_pump()                    # everything that arrived before the reply belongs before it
+        with self.live_lock:
+            self._take_note_state(t)
+        return t
+
+    def _take_cancel_timer(self) -> None:
+        tm = self.take_timer
+        if tm is not None:
+            tm.cancel()
+        self.take_timer = None
+
+    def take_start(self, body: dict) -> dict:
+        fake = _bool(body.get("fake", False))
+        melody = _bool(body.get("melody", TAKE_DEFAULTS["melody"]))
+        harmony = _bool(body.get("harmony", TAKE_DEFAULTS["harmony"]))
+        volume = _int(body.get("volume", LIVE_DEFAULTS["volume"]), 0, 100, "音量")
+        plugin = str(body.get("plugin", LIVE_DEFAULTS["plugin"]))
+        if plugin not in harmonizers.ID_BY_NAME:
+            raise ApiError(f"没有叫 {plugin} 的和声模型")
+        tonic = _int(body.get("tonic", LIVE_DEFAULTS["tonic"]), 0, 11, "调")
+        bpm = _int(body.get("bpm", LIVE_DEFAULTS["bpm"]), 30, 255, "速度（每分钟拍数）")
+        tr, tp = _take_settings(body)
+        auto = body.get("auto_stop_s")
+        if auto is not None:
+            try:
+                auto = float(auto)
+            except (TypeError, ValueError):
+                auto = -1.0
+            if not 1 <= auto <= MAX_TAKE_AUTO_STOP:
+                raise ApiError(f"自动停的时间要在 1 到 {MAX_TAKE_AUTO_STOP} 秒之间")
+        if not (melody or harmony):
+            raise ApiError("“放我的旋律”和“放 Duet 的和声”至少勾一个，不然放的时候什么都听不到。")
+        self._scale_cancel()
+        self._take_cancel_timer()
+        with self._hold_link():
+            lk = self._need_take(connect=True)
+            if self.live["listen"] or self.live["sing"]:     # real time and a take never run together
+                self._live_off_quiet(lk)
+                self.say("“录一段”：先把现场实时测试停了。")
+            self.live.update(plugin=plugin, tonic=tonic, volume=volume, bpm=bpm)
+            try:
+                lk.configure(plugin, tonic, 4)
+            except LinkError as e:
+                raise ApiError(f"板子没有接受和声模型 {plugin}（{e}）")
+            tr, tp, note = self._take_tt_or_default(tr, tp)
+            lk.live_clear()
+            t = self._take_ctrl(lk, proto.TK_CMD_START, fake=fake, melody=melody, harmony=harmony, volume=volume, bpm=bpm,
+                                transpose=tr, tempo=tp)
+        if t["state"] != proto.TS_RECORDING:
+            raise ApiError(self._take_refusal(t))
+        self.say(f"录一段：开始录（{'假麦克风《小星星》' if fake else '麦克风'}），和声模型 {plugin}，"
+                 f"{audio_notes.PC_NAMES[tonic]} 大调，音量 {volume}{_settings_text(tr, tp)}{note}")
+        if auto:
+            tm = threading.Timer(auto, self._take_auto_stop, args=(lk,))
+            tm.daemon = True
+            self.take_timer = tm
+            tm.start()
+        return self.live_poll(self.live_n)
+
+    def _take_refusal(self, t: dict) -> str:
+        r = t.get("result")
+        if r == proto.TR_REFUSED:
+            return "板子正在现场实时听或出声，没有开始录。先在“设置和测试”里按“停”。"
+        if r == proto.TR_MIC_FAILED:
+            return "板子的麦克风没起来（I2S）。看接线：SCK 11、WS 12、SD 13。"
+        return f"板子没有开始录（状态 {t.get('state_name')}，结果 {t.get('result_name')}）。"
+
+    def _take_auto_stop(self, lk: Link) -> None:
+        """The timed take (the fake-microphone test): stop and play, if that take is still recording."""
+        try:
+            with self._hold_link():
+                if self.link is lk and not lk.error and lk.take_ctrl(proto.TK_CMD_QUERY)["state"] == proto.TS_RECORDING:
+                    self._take_ctrl(lk, proto.TK_CMD_STOP_PLAY)
+                    self.say("录一段：时间到，停下来放。")
+        except Exception as e:
+            self.say(f"录一段：自动停没成功：{e}")
+
+    def take_stop(self, body: dict) -> dict:
+        play = _bool(body.get("play", True))
+        self._take_cancel_timer()
+        with self._hold_link():
+            lk = self._need_take()
+            t = self._take_ctrl(lk, proto.TK_CMD_STOP_PLAY if play else proto.TK_CMD_STOP)
+        if t["result"] == proto.TR_NO_NOTES:
+            self.say("录一段：停了，没听到音。")
+        else:
+            self.say(f"录一段：停了，{t['notes']} 个音（清理前 {t['raw_notes']} 个）" + ("，开始放。" if play else "。"))
+        return self.live_poll(self.live_n)
+
+    def take_play(self, body: dict) -> dict:
+        melody = _bool(body.get("melody", TAKE_DEFAULTS["melody"]))
+        harmony = _bool(body.get("harmony", TAKE_DEFAULTS["harmony"]))
+        volume = _int(body.get("volume", self.live["volume"]), 0, 100, "音量")
+        tr, tp = _take_settings(body)
+        if not (melody or harmony):
+            raise ApiError("“放我的旋律”和“放 Duet 的和声”至少勾一个，不然什么都听不到。")
+        with self._hold_link():
+            lk = self._need_take()
+            if self.live["listen"] or self.live["sing"]:
+                self._live_off_quiet(lk)
+            self.live["volume"] = volume
+            tr, tp, note = self._take_tt_or_default(tr, tp)
+            t = self._take_ctrl(lk, proto.TK_CMD_PLAY, melody=melody, harmony=harmony, volume=volume, transpose=tr,
+                                tempo=tp)
+        if t["state"] != proto.TS_PLAYING:
+            if t["result"] == proto.TR_NO_NOTES:
+                raise ApiError("还没有录好的一段（或者上一段没听到音）。先按“开始录”。")
+            if t["state"] == proto.TS_RECORDING:
+                raise ApiError("正在录。先按“停，放给我听”。")
+            raise ApiError(self._take_refusal(t))
+        self.say(f"录一段：再放一遍（{t['notes']} 个音{_settings_text(tr, tp)}）{note}")
+        return self.live_poll(self.live_n)
+
+    def take_stop_play(self) -> dict:
+        with self._hold_link():
+            lk = self._need_take()
+            self._take_ctrl(lk, proto.TK_CMD_STOP_PLAYBACK)
+        self.say("录一段：停止播放。")
+        return self.live_poll(self.live_n)
+
+    def _take_off_quiet(self, lk: Optional[Link]) -> None:
+        """Stop a take (playback off, recording stopped WITHOUT playing); best effort, never raises."""
+        self._take_cancel_timer()
+        if lk is None or lk.error or take.level(self.link_info) < 1:
+            return
+        for cmd in (proto.TK_CMD_STOP_PLAYBACK, proto.TK_CMD_STOP):
+            try:
+                lk.take_ctrl(cmd, timeout=0.5)
+            except Exception:
+                pass
+
     # ------------------------------------------------------------ clips and jobs
     def record(self, seconds: float) -> dict:
         """Record from the Mac's default microphone. Only ever called from the panel's record button."""
@@ -664,7 +988,15 @@ class App:
             "board_audio_busy": self.board_audio_busy,
             "live": self.live_summary(),       # available = this firmware's sound is the live section (duet_live)
             "disk_free_gb": round(shutil.disk_usage(self.store.root).free / 1e9, 2),
+            "verify": self._verify_summary(),  # /verify's session on this link, if any (verify_web.summary)
         }
+
+    def _verify_summary(self) -> dict:
+        try:
+            from . import verify_web
+            return verify_web.summary(self)
+        except Exception as e:      # a broken verify module must not break /api/state
+            return {"session": False, "error": f"{type(e).__name__}: {e}"}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -710,12 +1042,52 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._send(200, data, "audio/wav", {"Accept-Ranges": "bytes"})
 
+    def _v1(self) -> None:
+        """Duet 1.0 paths go to v1_web, imported here so that a broken v1 module cannot break this panel."""
+        try:
+            from . import v1_web
+        except Exception as e:      # only the v1 paths get this answer
+            self._json({"error": f"v1 is unavailable: {type(e).__name__}: {e}"}, 500)
+            return
+        v1_web.dispatch(self, self.app, self.command)
+
+    def _product(self) -> None:
+        """Product page paths go to product_web, imported here so that a broken product module cannot break this panel."""
+        try:
+            from . import product_web
+        except Exception as e:      # only the product paths get this answer
+            self._json({"error": f"product is unavailable: {type(e).__name__}: {e}"}, 500)
+            return
+        product_web.dispatch(self, self.app, self.command)
+
+    def _verify(self) -> None:
+        """/verify paths go to verify_web, imported here so that a broken verify module cannot break this panel."""
+        try:
+            from . import verify_web
+        except Exception as e:      # only the verify paths get this answer
+            self._json({"error": f"verify is unavailable: {type(e).__name__}: {e}"}, 500)
+            return
+        verify_web.dispatch(self, self.app, self.command)
+
     # ------------------------------------------------------------ routes of the web server
     def do_GET(self):
         try:
             path = urllib.parse.urlparse(self.path).path
-            if path in ("/", "/index.html"):
+            if path == "/v1" or path.startswith(("/v1/", "/api/v1/")):     # Duet 1.0 (v1_web)
+                self._v1()
+                return
+            if path == "/product" or path.startswith(("/product/", "/api/product/")):     # product page
+                self._product()
+                return
+            if path == "/verify" or path.startswith(("/verify/", "/api/verify/")):     # /verify (verify_web)
+                self._verify()
+                return
+            if path == "/":                              # the customer's page: record, hear it with harmony
+                self._send(200, (WEB / "app.html").read_bytes(), "text/html; charset=utf-8")
+            elif path in ("/dev", "/dev/", "/index.html"):   # the developer panel
                 self._send(200, (WEB / "index.html").read_bytes(), "text/html; charset=utf-8")
+            elif path == "/api/take/current":
+                self._json(self.app.take_current())
             elif path == "/api/state":
                 self._json(self.app.state())
             elif path == "/api/live/poll":
@@ -742,6 +1114,15 @@ class Handler(BaseHTTPRequestHandler):
         app = self.app
         try:
             url = urllib.parse.urlparse(self.path)
+            if url.path == "/v1" or url.path.startswith(("/v1/", "/api/v1/")):     # Duet 1.0 (v1_web)
+                self._v1()
+                return
+            if url.path == "/product" or url.path.startswith(("/product/", "/api/product/")):     # product page
+                self._product()
+                return
+            if url.path == "/verify" or url.path.startswith(("/verify/", "/api/verify/")):     # /verify (verify_web)
+                self._verify()
+                return
             q = urllib.parse.parse_qs(url.query)
             if url.path == "/api/upload":
                 name = (q.get("name") or ["上传的文件"])[0][:120]
@@ -776,6 +1157,14 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(app.live_scale())
             elif url.path == "/api/live/record":
                 self._json(app.live_record(body.get("seconds", 5) if isinstance(body, dict) else 5))
+            elif url.path == "/api/take/start":
+                self._json(app.take_start(body if isinstance(body, dict) else {}))
+            elif url.path == "/api/take/stop":
+                self._json(app.take_stop(body if isinstance(body, dict) else {}))
+            elif url.path == "/api/take/play":
+                self._json(app.take_play(body if isinstance(body, dict) else {}))
+            elif url.path == "/api/take/stop_play":
+                self._json(app.take_stop_play())
             elif url.path == "/api/run":
                 self._json(app.submit(body.get("route", ""), body.get("clip", ""), body.get("params", {})))
             else:
@@ -800,7 +1189,8 @@ def main():
     ap.add_argument("--port", type=int, default=8765)
     a = ap.parse_args()
     srv = serve(a.port)
-    print(f"Duet panel: http://127.0.0.1:{a.port}   (Ctrl-C stops it; nothing is connected until you press a button)")
+    print(f"Duet: http://127.0.0.1:{a.port}   developer panel: http://127.0.0.1:{a.port}/dev   "
+          f"(Ctrl-C stops it; nothing is connected until you press a button)")
 
     def _term(*_):                  # a plain kill also ends through the finally below (speaker off, link closed)
         raise KeyboardInterrupt

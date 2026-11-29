@@ -29,6 +29,7 @@ step "link check ($T)" "$PY" host/checks/check_link.py --target "$T"
 step "note check ($T)" "$PY" host/checks/check_notes.py --target "$T"
 step "audio check ($T)" "$PY" host/checks/check_audio.py --target "$T"
 step "live unit tests" "$PY" host/tests/test_live.py
+step "take unit tests (simulator)" "$PY" host/tests/test_take.py
 if [ "$T" = "sim" ]; then LT="sim-live"; else LT="$T"; fi
 step "live check ($LT)" "$PY" host/checks/check_live.py --target "$LT"
 # The panel's live section: its server endpoints against the simulator (always sim / sim-live, never the board,

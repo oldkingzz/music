@@ -89,6 +89,11 @@ class PitchTracker {
   // The 24-bit sample of one I2S word scaled to int16 (rounded, saturated): what MIC_HOP carries.
   static int16_t raw_to_i16(int32_t raw);
 
+  // How many consecutive voiced frames must agree before a note is declared. The team's value (PT_SETTLE_FRAMES, 5
+  // = 80 ms) is the default and what a take uses; the real-time mode asks for fewer to answer sooner (2..5).
+  void set_settle(int n) { settle_n_ = n < 2 ? 2 : (n > PT_SETTLE_FRAMES ? PT_SETTLE_FRAMES : n); }
+  int settle() const { return settle_n_; }
+
  private:
   int process(PitchEvent* ev);  // frame_ holds the newest hop: their steps 1) and 2)
 
@@ -97,6 +102,7 @@ class PitchTracker {
   float dc_;
   int active_;
   int hist_count_;
+  int settle_n_ = PT_SETTLE_FRAMES;
   int unvoiced_run_;
   float pitch_hist_[PT_SETTLE_FRAMES];
   float rms_hist_[PT_SETTLE_FRAMES];

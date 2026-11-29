@@ -118,8 +118,9 @@ class TestLinkSimLive(unittest.TestCase):
     def test_info(self):
         info = self.link.hello()
         self.assertEqual((self.link.kind, self.link.port), ("sim", "sim-live"))
-        for k, v in (("fw", "duet_live"), ("ver", "0.3.0"), ("proto", "2"), ("live", "1"), ("mic_rate", "16000"),
-                     ("spk_rate", "22050"), ("mic_pins", "11/12/13"), ("spk_pins", "4/5/6"), ("sim", "1")):
+        for k, v in (("fw", "duet_live"), ("ver", "0.7.0"), ("proto", "2"), ("live", "1"), ("mic_rate", "16000"),
+                     ("spk_rate", "22050"), ("mic_pins", "11/12/13"), ("spk_pins", "4/5/6"), ("sim", "1"),
+                     ("oled", "0")):
             self.assertEqual(info.get(k), v, k)
         self.assertNotIn("audio", info)              # so check_audio skips this firmware
 
@@ -238,6 +239,191 @@ class TestCheckLive(unittest.TestCase):
         sung = [m for k, m, _ in check_live.EXPECTED if k == proto.LN_SUNG_ON]
         self.assertEqual(heard, TWINKLE + [60])
         self.assertEqual(check_live.reference_sung(notes), sung)
+
+
+# ====================================================================== 6. firmware 0.7.0: the driver of section 3
+class TestBoardV7Proto(unittest.TestCase):
+    def test_codes_lengths_and_helpers(self):
+        self.assertEqual((T.HOST_BEAT, T.OLED_TEXT, T.RGB, T.BOARD_QUERY, T.GESTURE, T.BOARD_STATE),
+                         (0x1C, 0x1D, 0x1E, 0x1F, 0x2C, 0x2D))
+        self.assertEqual(proto.LEN_RANGE[T.OLED_TEXT], (87, 87))
+        self.assertEqual(proto.LEN_RANGE[T.BOARD_STATE], (44, 176))
+        self.assertEqual(proto.caps({"cap": "bor"}), {"btn", "oled", "rgb"})
+        self.assertEqual(proto.caps({"cap": "bors"}), {"btn", "oled", "rgb", "spk"})
+        self.assertEqual(proto.caps({}), set())
+        # the cut is what the board shows: 4 lines, printable ASCII, 21 characters
+        self.assertEqual(proto.oled_cut(["caf\u00e9", "x" * 30, "tab\there", "4", "fifth"]),
+                         ["caf?", "x" * 21, "tab?here", "4"])
+        self.assertEqual(proto.oled_cut([]), ["", "", "", ""])
+        # the same CRC as firmware/host_tests/test_board.cpp pins for these lines
+        self.assertEqual(proto.screen_crc(["Module 2", "piano_cello", "", "1/4"]), 0x1C9C65FB)
+        self.assertEqual(proto.rgb_capped(255, 128, 0), [24, 12, 0])
+        self.assertEqual((proto.ttl_ds(5.0), proto.ttl_ds(0), proto.ttl_ds(-1), proto.ttl_ds(0.01), proto.ttl_ds(1e9)),
+                         (50, 0, 0, 1, 0xFFFF))
+        f = proto.oled_text(3, ["a"], breathe=True, ttl_s=2.5)
+        self.assertEqual((f[2], len(f), f[6], f[7], f[8], f[9]), (T.OLED_TEXT, 6 + 87 + 1, 1, 25, 0, ord("a")))
+        f = proto.rgb(4, 300, -5, 128, "breathe", 1.0)
+        self.assertEqual(list(f[6:12]), [255, 0, 128, 2, 10, 0])
+        with self.assertRaises(KeyError):
+            proto.rgb(4, 1, 2, 3, "blink")
+
+
+class TestBoardV7Sim(unittest.TestCase):
+    def setUp(self):
+        self.link = Link.open("sim-live")
+        self.addCleanup(self.link.close)
+
+    def test_hello_board_state_oled_rgb(self):
+        info = self.link.hello()
+        self.assertEqual((info["cap"], info["spk_fs"]), ({"btn", "oled", "rgb", "spk"}, 22050))
+        st = self.link.board_state()
+        for k in ("host_present", "beat_age_ms", "screen_source", "screen_lines", "screen_crc", "screen_breathe",
+                  "screen_ttl_ms", "own_mode", "oled_hw", "drawn_crc", "drawn_count", "rgb_source", "rgb_mode",
+                  "rgb_target", "rgb_shown", "rgb_ttl_ms", "take_state", "take_state_name", "button_pressed",
+                  "button_raw", "gestures", "last_gesture", "uptime_ms", "seq", "rtt_us"):
+            self.assertIn(k, st)
+        self.assertEqual((st["host_present"], st["beat_age_ms"], st["screen_source"], st["own_mode"], st["oled_hw"],
+                          st["drawn_crc"], st["last_gesture"]), (False, None, "own", "normal", False, None, None))
+        self.assertEqual(st["screen_lines"], ["Duet", "1x = record"])
+        self.assertEqual(st["screen_crc"], proto.screen_crc(st["screen_lines"]))
+        self.assertTrue(self.link.host_beat())
+        time.sleep(0.05)
+        self.assertTrue(self.link.board_state()["host_present"])
+        lines = ["M2", "piano_cello", "caf\u00e9", "y" * 25]
+        st = self.link.oled_text(lines, breathe=True, ttl_s=0.6)
+        self.assertEqual((st["screen_source"], st["screen_lines"], st["screen_breathe"]),
+                         ("host", proto.oled_cut(lines), True))
+        self.assertEqual(st["screen_crc"], proto.screen_crc(proto.oled_cut(lines)))
+        time.sleep(0.8)
+        self.assertEqual(self.link.board_state()["screen_source"], "own")
+        st = self.link.rgb(255, 0, 255, mode="steady", ttl_s=0.6)
+        self.assertEqual((st["rgb_target"], st["rgb_mode"]), ([24, 0, 24], "steady"))
+        time.sleep(0.1)
+        self.assertEqual((self.link.board_state()["rgb_shown"], self.link.board_state()["rgb_source"]),
+                         ([24, 0, 24], "host"))
+        time.sleep(0.7)
+        self.assertEqual(self.link.board_state()["rgb_source"], "own")
+        with self.assertRaises(ValueError):
+            self.link.rgb(1, 2, 3, mode="blink")
+        # the seq counter is shared by the three requests BOARD_STATE answers
+        seqs = [self.link.board_state()["seq"], self.link.oled_text(["x"], ttl_s=0)["seq"],
+                self.link.rgb(0, 0, 0, ttl_s=0)["seq"], self.link.board_state()["seq"]]
+        self.assertEqual([(b - seqs[0]) & 0xFF for b in seqs], [0, 1, 2, 3])
+
+    def test_events_from_the_simulated_button(self):
+        self.link.hello()
+        self.link.events()
+        self.link.sim_gesture("long")                     # no Mac: the quiet screen
+        ev = self.link.events()
+        btn = [e for e in ev if e["event"] == "button"]
+        self.assertEqual(len(btn), 1)
+        e = btn[0]
+        for k in ("kind", "gesture", "immediate", "host_present", "acted", "t_ms"):
+            self.assertIn(k, e)
+        self.assertEqual((e["kind"], e["gesture"], e["immediate"], e["host_present"], e["acted"]),
+                         ("button", "long", False, False, True))
+        self.assertEqual(self.link.board_state()["screen_lines"], ["CAT"])
+        self.link.sim_gesture("single")                   # records (silence: the simulator's real microphone)
+        time.sleep(0.3)
+        ev = self.link.events()
+        kinds = [(x["event"], x["kind"]) for x in ev]
+        self.assertIn(("button", "button"), kinds)
+        self.assertIn(("take", "take"), kinds)            # the TAKE_STATE copies carry kind "take"
+        self.assertTrue(all("kind" in x and "event" in x for x in ev))
+        self.link.take_ctrl(proto.TK_CMD_STOP)
+        self.assertTrue(self.link.take_states)            # link.take_states still has them (separate queue)
+
+
+class TestSimButtonBunched(unittest.TestCase):
+    """(2026-11-28, S's report: 4 clicks counted as a triple in the simulator.) SIM_BUTTON frames that reach the
+    simulator in one read (the host was late) used to give a 0 ms press: a lost click, a simulator artefact. The
+    simulator now holds each level at least 30 ms."""
+
+    def test_bunched_frames_still_count(self):
+        with Link.open("sim-live") as lk:
+            lk.hello()
+            lk.events()
+            lk.sim_gesture("long")
+            # four clicks whose press and release go out in ONE write each (as if the host had been late)
+            for k in range(4):
+                lk.send(proto.sim_button(10 + 2 * k, True) + proto.sim_button(11 + 2 * k, False))
+                time.sleep(0.15)
+            time.sleep(0.6)
+            btn = [e for e in lk.events() if e["event"] == "button"]
+            self.assertEqual([(e["gesture"], e["clicks"]) for e in btn], [("long", 1), ("many", 4)])
+            # S's sequence exactly: hold 1 s, release, then four clicks at once (the next press only a few ms after the
+            # release). On the board a let-go under ~30 ms is a bounce (the first click would join the long press);
+            # the simulator holds every level 30 ms, so here the four clicks count. A thumb cannot let go that briefly.
+            lk.sim_button(True)
+            time.sleep(1.0)
+            lk.sim_button(False)
+            for k in range(4):
+                lk.sim_button(True)
+                time.sleep(0.12)
+                lk.sim_button(False)
+                time.sleep(0.15)
+            time.sleep(0.6)
+            btn = [e for e in lk.events() if e["event"] == "button"]
+            self.assertEqual([(e["gesture"], e["clicks"]) for e in btn], [("long", 1), ("many", 4)])
+            # and all eight levels in one write: still four clicks
+            data = b"".join(proto.sim_button(40 + k, k % 2 == 0) for k in range(8))
+            lk.send(data)
+            time.sleep(1.0)
+            btn = [e for e in lk.events() if e["event"] == "button"]
+            self.assertEqual([(e["gesture"], e["clicks"]) for e in btn], [("many", 4)])
+
+
+class TestSpeakerStreamSim(unittest.TestCase):
+    """Stage 2: the speaker stream against the simulator's ring (the board's own SpkStream), always at gain 0."""
+
+    def test_stream_counters_crc_and_events(self):
+        with Link.open("sim-live") as lk:
+            info = lk.hello()
+            self.assertEqual(info["spk_fs"], 22050)
+            st = lk.spk_ctrl("query")
+            for k in ("kind", "level_ms", "played", "underruns", "muted", "gain", "open"):
+                self.assertIn(k, st)
+            self.assertEqual((st["kind"], st["open"], st["gain"], st["reply"], st["ring_ms"]), ("spk", False, 0, True, 743))
+            st = lk.spk_ctrl("start", gain=0)
+            self.assertTrue(st["open"])
+            x = (6000 * np.sin(2 * np.pi * 300 * np.arange(11025) / 22050)).astype(np.int16)
+            lk.events()
+            self.assertEqual(lk.spk_write(x), 11025)
+            time.sleep(0.05)
+            st = lk.spk_ctrl("query")
+            self.assertEqual((st["rx_samples"], st["rx_frames"], st["seq_gaps"]), (11025, 44, 0))
+            import zlib
+            self.assertEqual(st["crc"], zlib.crc32(x.astype("<i2").tobytes()) & 0xFFFFFFFF)
+            self.assertEqual(st["peak"], int(np.max(np.abs(x.astype(int)))))
+            time.sleep(0.8)
+            st = lk.spk_ctrl("query")
+            self.assertEqual((st["played"], st["level"], st["gain"]), (11025, 0, 0))
+            ev = [e for e in lk.events() if e["event"] == "spk"]
+            self.assertGreater(len(ev), 8)
+            self.assertTrue(all(e["kind"] == "spk" and not e["reply"] for e in ev))
+            self.assertAlmostEqual(ev[0]["level_ms"], ev[0]["level"] * 1000 / 22050)
+            self.assertEqual(lk.spk_ctrl("gain", gain=150)["gain"], 100)
+            self.assertEqual(lk.spk_ctrl("gain", gain=0)["gain"], 0)
+            with self.assertRaises(ValueError):
+                lk.spk_ctrl("gain")
+            with self.assertRaises(ValueError):
+                lk.spk_ctrl("pause")
+            self.assertFalse(lk.spk_ctrl("stop")["open"])
+            self.assertEqual(lk.stats()["bad_header"], 0)
+
+
+class TestBoardV7OldFirmware(unittest.TestCase):
+    def test_fails_fast_without_the_capability(self):
+        with Link.open("sim") as lk:                      # the plain simulator: no cap=
+            info = lk.hello()
+            self.assertEqual((info["cap"], info["spk_fs"]), (set(), None))
+            t0 = time.monotonic()
+            for call in (lambda: lk.oled_text(["x"]), lambda: lk.rgb(1, 2, 3), lambda: lk.board_state(),
+                         lambda: lk.spk_ctrl("start", gain=0), lambda: lk.spk_write([0, 1])):
+                with self.assertRaises(LinkError):
+                    call()
+            self.assertLess(time.monotonic() - t0, 0.1)    # at once, no 1 s timeout
+            self.assertFalse(lk.host_beat())
 
 
 if __name__ == "__main__":

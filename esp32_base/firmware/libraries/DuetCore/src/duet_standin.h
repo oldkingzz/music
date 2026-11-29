@@ -51,6 +51,8 @@ void standin_mic_fill(uint32_t n0, int16_t* out, size_t count);
 
 // Continue a CRC-32 over int16 samples (little-endian bytes). crc = 0 to start; same as zlib.crc32(b, crc).
 uint32_t crc32_samples(uint32_t crc, const int16_t* x, size_t n);
+// The same over bytes: crc32_bytes(0, b, n) == zlib.crc32(b).
+uint32_t crc32_bytes(uint32_t crc, const uint8_t* b, size_t n);
 
 class StandinSpeaker {
  public:

@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Duet 板上验证台</title>
+<link rel="stylesheet" href="/verify/static/v_style.css">
+</head>
+<body>
+<div class="page">
+
+<header class="top" id="top">
+  <div class="top-row">
+    <div class="brand">
+      <h1 data-t="title"></h1>
+      <p class="note" data-t="subtitle"></p>
+    </div>
+    <p id="srv-line" class="note srv-line" aria-live="polite"></p>
+    <div class="seg lang" role="group" id="lang-group">
+      <button type="button" id="lang-zh" data-t="lang_zh"></button><button type="button" id="lang-en" data-t="lang_en"></button>
+    </div>
+  </div>
+
+  <div class="top-grid">
+    <section class="tb" id="tb-conn">
+      <h2 class="tb-h" data-t="conn_h"></h2>
+      <p id="conn-line" class="state"></p>
+      <p id="conn-detail" class="note"></p>
+      <p id="conn-host" class="note"></p>
+      <p id="conn-gesture" class="note"></p>
+      <div class="ctrls">
+        <button type="button" id="conn-auto" class="btn btn-strong" data-t="conn_auto"></button>
+        <button type="button" id="conn-none" class="btn" data-t="conn_none"></button>
+      </div>
+      <p id="conn-st" class="pend-st" aria-live="polite"></p>
+      <div class="sim-row">
+        <span class="note" data-t="conn_sim_lead"></span>
+        <button type="button" id="conn-sim" class="btn btn-quiet" data-t="conn_sim"></button>
+      </div>
+    </section>
+
+    <section class="tb" id="tb-out">
+      <h2 class="tb-h" data-t="out_h"></h2>
+      <div id="out-sw" class="seg" role="radiogroup"></div>
+      <p id="out-st" class="pend-st" aria-live="polite"></p>
+      <p id="out-note" class="note"></p>
+      <div class="ctrls">
+        <button type="button" id="mac-arm" class="btn" aria-pressed="false"></button>
+      </div>
+      <p id="mac-note" class="note" aria-live="polite"></p>
+    </section>
+
+    <section class="tb" id="tb-src">
+      <h2 class="tb-h" data-t="src_h"></h2>
+      <div id="src-sw" class="seg" role="radiogroup"></div>
+      <p id="src-st" class="pend-st" aria-live="polite"></p>
+      <p id="src-note" class="note"></p>
+      <div class="play-row">
+        <button type="button" id="play" class="btn play-btn"></button>
+        <span id="play-state" class="state"></span>
+        <span id="play-time" class="tnum note"></span>
+      </div>
+      <div id="pos-bar" class="bar" role="slider" tabindex="0" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="pos-fill" class="bar-fill"></div></div>
+      <p id="play-st" class="pend-st" aria-live="polite"></p>
+      <p id="recipe-line" class="note"></p>
+    </section>
+
+    <section class="tb" id="tb-spk">
+      <h2 class="tb-h" data-t="vol_h"></h2>
+      <p class="note" data-t="vol_what"></p>
+      <div class="vol-row">
+        <label for="vol" class="vol-label" data-t="vol_label"></label>
+        <input type="range" id="vol" min="0" max="100" step="1" value="0">
+        <span id="vol-num" class="vol-num tnum">0</span>
+      </div>
+      <p id="vol-note" class="state"></p>
+      <p id="vol-st" class="pend-st" aria-live="polite"></p>
+      <p id="spk-line" class="note tnum"></p>
+      <p class="note" data-t="spk_explain"></p>
+      <p id="engine-line" class="note"></p>
+    </section>
+  </div>
+  <div class="flaw" id="flaw-top" data-card="top">
+    <h3 class="flaw-h" data-t="fl_top_h"></h3>
+    <p class="note" data-t="fl_hint"></p>
+    <div class="flaw-checks">
+      <label class="check"><input type="checkbox" id="fl-top-conn_right" data-card="top" data-check="conn_right"> <span data-t="fl_top_conn_right"></span></label>
+      <label class="check"><input type="checkbox" id="fl-top-vol_zero" data-card="top" data-check="vol_zero"> <span data-t="fl_top_vol_zero"></span></label>
+      <label class="check"><input type="checkbox" id="fl-top-no_dropouts" data-card="top" data-check="no_dropouts"> <span data-t="fl_top_no_dropouts"></span></label>
+      <label class="check"><input type="checkbox" id="fl-top-switch_keeps" data-card="top" data-check="switch_keeps"> <span data-t="fl_top_switch_keeps"></span></label>
+    </div>
+    <textarea id="fl-top-text" class="flaw-text" rows="2" maxlength="4000" data-card="top" data-tph="fl_ph"></textarea>
+    <p id="fl-top-st" class="save-st" aria-live="polite"></p>
+  </div>
+</header>
+
+<div id="hint-bar" class="hint-bar" role="status" aria-live="polite" hidden>
+  <p class="hint-k" data-t="hint_k"></p>
+  <p id="hint-text" class="hint-text"></p>
+  <div class="ctrls">
+    <button type="button" id="hint-arm" class="btn btn-strong" hidden data-t="mac_arm"></button>
+    <button type="button" id="hint-vol" class="btn btn-strong" hidden data-t="hint_vol_btn"></button>
+  </div>
+</div>
+
+<p class="page-note"><span class="chip chip-page" data-t="page_sim"></span> <span data-t="page_sim_note"></span></p>
+
+<main class="cards">
+  <article class="card c-m1" id="card-m1">
+    <div class="card-h"><h2 data-t="m1_t"></h2><span id="m1-here" class="here" hidden data-t="here"></span></div>
+    <p class="how" data-t="m1_how"></p>
+    <p id="m1-state" class="state"></p>
+    <div class="meter-row"><div class="meter"><div id="m1-meter" class="meter-fill"></div></div><span id="m1-level" class="note tnum"></span></div>
+    <p class="kv"><span class="k" data-t="m1_notes_k"></span> <span id="m1-notes" class="mono"></span></p>
+    <p class="kv"><span class="k" data-t="m1_harm_k"></span> <span id="m1-harm" class="mono"></span></p>
+    <div class="ctrls">
+      <button type="button" id="g-single" class="btn gbtn"></button><span class="chip chip-page" data-t="page_sim"></span>
+    </div>
+    <p id="g-single-st" class="pend-st" aria-live="polite"></p>
+    <div class="sub">
+      <div class="slider-row"><label for="m1-tr" data-t="m1_tr"></label><input type="range" id="m1-tr" min="-12" max="12" step="1" value="0"><span id="m1-tr-num" class="tnum"></span></div>
+      <div class="slider-row"><label for="m1-te" data-t="m1_te"></label><input type="range" id="m1-te" min="50" max="150" step="5" value="100"><span id="m1-te-num" class="tnum"></span></div>
+      <p class="note" data-t="m1_tt_note"></p>
+      <div class="ctrls"><button type="button" id="m1-replay" class="btn" data-t="m1_replay"></button></div>
+      <p id="m1-replay-why" class="note"></p>
+      <p id="m1-replay-st" class="pend-st" aria-live="polite"></p>
+      <p id="m1-last" class="note"></p>
+    </div>
+    <div class="sub">
+      <h3 class="sub-h" data-t="m1_vol_h"></h3>
+      <div class="slider-row"><label for="m1-vol" data-t="vol_label"></label><input type="range" id="m1-vol" min="0" max="100" step="1" value="20"><span id="m1-vol-num" class="tnum">20</span></div>
+      <p id="m1-vol-note" class="state"></p>
+      <p class="note" data-t="m1_vol_what"></p>
+      <p id="m1-vol-st" class="pend-st" aria-live="polite"></p>
+    </div>
+    <div class="sub">
+      <div class="ctrls"><button type="button" id="m1-send" class="btn btn-strong" data-t="m1_send"></button></div>
+      <p class="note" data-t="m1_send_note"></p>
+      <p id="m1-send-why" class="note"></p>
+      <p id="m1-send-st" class="pend-st" aria-live="polite"></p>
+    </div>
+    <div class="flaw" id="flaw-m1" data-card="m1">
+      <h3 class="flaw-h" data-t="fl_h"></h3>
+      <div class="flaw-checks">
+        <label class="check"><input type="checkbox" id="fl-m1-btn" data-card="m1" data-check="btn"> <span data-t="fl_m1_btn"></span></label>
+        <label class="check"><input type="checkbox" id="fl-m1-stop" data-card="m1" data-check="stop"> <span data-t="fl_m1_stop"></span></label>
+        <label class="check"><input type="checkbox" id="fl-m1-notes" data-card="m1" data-check="notes"> <span data-t="fl_m1_notes"></span></label>
+        <label class="check"><input type="checkbox" id="fl-m1-harm" data-card="m1" data-check="harm"> <span data-t="fl_m1_harm"></span></label>
+        <label class="check"><input type="checkbox" id="fl-m1-silent" data-card="m1" data-check="silent"> <span data-t="fl_m1_silent"></span></label>
+        <label class="check"><input type="checkbox" id="fl-m1-screen" data-card="m1" data-check="screen"> <span data-t="fl_m1_screen"></span></label>
+      </div>
+      <textarea id="fl-m1-text" class="flaw-text" rows="2" maxlength="4000" data-card="m1" data-tph="fl_ph"></textarea>
+      <p id="fl-m1-st" class="save-st" aria-live="polite"></p>
+    </div>
+  </article>
+
+  <article class="card c-m2" id="card-m2">
+    <div class="card-h"><h2 data-t="m2_t"></h2><span id="m2-here" class="here" hidden data-t="here"></span></div>
+    <p class="how" data-t="m2_how"></p>
+    <p id="m2-state" class="state"></p>
+    <p class="k" data-t="m2_steps_k"></p>
+    <div id="m2-steps" class="steps"></div>
+    <p id="m2-steps-note" class="note"></p>
+    <p id="m2-st" class="pend-st" aria-live="polite"></p>
+    <div class="ctrls">
+      <button type="button" id="g-double" class="btn gbtn" data-t="gb_double"></button><span class="chip chip-page" data-t="page_sim"></span>
+    </div>
+    <p id="g-double-st" class="pend-st" aria-live="polite"></p>
+    <div class="flaw" id="flaw-m2" data-card="m2">
+      <h3 class="flaw-h" data-t="fl_h"></h3>
+      <div class="flaw-checks">
+        <label class="check"><input type="checkbox" id="fl-m2-btn" data-card="m2" data-check="btn"> <span data-t="fl_m2_btn"></span></label>
+        <label class="check"><input type="checkbox" id="fl-m2-click" data-card="m2" data-check="click"> <span data-t="fl_m2_click"></span></label>
+        <label class="check"><input type="checkbox" id="fl-m2-level" data-card="m2" data-check="level"> <span data-t="fl_m2_level"></span></label>
+        <label class="check"><input type="checkbox" id="fl-m2-order" data-card="m2" data-check="order"> <span data-t="fl_m2_order"></span></label>
+        <label class="check"><input type="checkbox" id="fl-m2-ambient" data-card="m2" data-check="ambient"> <span data-t="fl_m2_ambient"></span></label>
+      </div>
+      <div class="ask" id="m2-ask">
+        <p class="ask-q" data-t="m2_ask"></p>
+        <div class="ask-a">
+          <label class="check"><input type="radio" name="fl-m2-sf" id="fl-m2-sf-yes" value="yes" data-card="m2" data-check="sf_major"> <span data-t="ask_yes"></span></label>
+          <label class="check"><input type="radio" name="fl-m2-sf" id="fl-m2-sf-no" value="no" data-card="m2" data-check="sf_major"> <span data-t="ask_no"></span></label>
+        </div>
+      </div>
+      <textarea id="fl-m2-text" class="flaw-text" rows="2" maxlength="4000" data-card="m2" data-tph="fl_ph"></textarea>
+      <p id="fl-m2-st" class="save-st" aria-live="polite"></p>
+    </div>
+  </article>
+
+  <article class="card c-m3" id="card-m3">
+    <div class="card-h"><h2 data-t="m3_t"></h2><span id="m3-here" class="here" hidden data-t="here"></span></div>
+    <p class="how" data-t="m3_how"></p>
+    <p class="note" data-t="m3_terms"></p>
+    <p id="m3-state" class="state"></p>
+    <p id="m3-na" class="state na" hidden data-t="m3_na_recorded"></p>
+    <p class="k" data-t="m3_steps_k"></p>
+    <div id="m3-steps" class="steps"></div>
+    <p id="m3-steps-note" class="note"></p>
+    <p id="m3-st" class="pend-st" aria-live="polite"></p>
+    <div id="m3-tb-wrap" hidden>
+      <p class="k" data-t="m3_tb_k"></p>
+      <div id="m3-tb-sw" class="seg" role="radiogroup"></div>
+      <p class="note" data-t="m3_tb_note"></p>
+      <p id="m3-tb-st" class="pend-st" aria-live="polite"></p>
+    </div>
+    <div class="ctrls">
+      <button type="button" id="g-triple" class="btn gbtn" data-t="gb_triple"></button><span class="chip chip-page" data-t="page_sim"></span>
+    </div>
+    <p id="g-triple-st" class="pend-st" aria-live="polite"></p>
+    <div class="flaw" id="flaw-m3" data-card="m3">
+      <h3 class="flaw-h" data-t="fl_h"></h3>
+      <div class="flaw-checks">
+        <label class="check"><input type="checkbox" id="fl-m3-btn" data-card="m3" data-check="btn"> <span data-t="fl_m3_btn"></span></label>
+        <label class="check"><input type="checkbox" id="fl-m3-click" data-card="m3" data-check="click"> <span data-t="fl_m3_click"></span></label>
+        <label class="check"><input type="checkbox" id="fl-m3-level" data-card="m3" data-check="level"> <span data-t="fl_m3_level"></span></label>
+        <label class="check"><input type="checkbox" id="fl-m3-voice_a" data-card="m3" data-check="voice_a"> <span data-t="fl_m3_voice_a"></span></label>
+        <label class="check"><input type="checkbox" id="fl-m3-cover" data-card="m3" data-check="cover"> <span data-t="fl_m3_cover"></span></label>
+        <label class="check"><input type="checkbox" id="fl-m3-screen" data-card="m3" data-check="screen"> <span data-t="fl_m3_screen"></span></label>
+      </div>
+      <textarea id="fl-m3-text" class="flaw-text" rows="2" maxlength="4000" data-card="m3" data-tph="fl_ph"></textarea>
+      <p id="fl-m3-st" class="save-st" aria-live="polite"></p>
+    </div>
+  </article>
+
+  <article class="card c-cat" id="card-cat">
+    <div class="card-h"><h2 data-t="cat_t"></h2><span id="cat-here" class="here" hidden data-t="here"></span></div>
+    <p class="how" data-t="cat_how"></p>
+    <p id="cat-state" class="state"></p>
+    <p id="cat-time" class="note"></p>
+    <p id="cat-weather" class="note"></p>
+    <p class="k" data-t="oled_k"></p>
+    <canvas id="oled" class="oled" role="img"></canvas>
+    <p class="note" data-t="oled_breathe"></p>
+    <p id="cat-breathe" class="note"></p>
+    <p id="cat-readback" class="note"></p>
+    <div class="rgb-row"><span id="rgb-dot" class="rgb" aria-hidden="true"></span><span id="rgb-text" class="note"></span></div>
+    <p class="k" data-t="cat_trials"></p>
+    <div class="ctrls">
+      <button type="button" id="cat-note" class="btn" data-t="cat_note"></button>
+      <button type="button" id="cat-slow" class="btn" data-t="cat_slow"></button>
+      <button type="button" id="cat-stop" class="btn" data-t="cat_stop"></button>
+    </div>
+    <p class="note" data-t="cat_note_d"></p>
+    <p class="note" data-t="cat_slow_d"></p>
+    <p class="note" data-t="cat_silent"></p>
+    <p id="cat-trial" class="state"></p>
+    <p id="cat-st" class="pend-st" aria-live="polite"></p>
+    <p class="note"><a id="cat-link" href="/product" data-t="cat_link"></a></p>
+    <div class="ctrls">
+      <button type="button" id="g-long" class="btn gbtn" data-t="gb_long"></button><span class="chip chip-page" data-t="page_sim"></span>
+    </div>
+    <p id="g-long-st" class="pend-st" aria-live="polite"></p>
+    <div class="flaw" id="flaw-cat" data-card="cat">
+      <h3 class="flaw-h" data-t="fl_h"></h3>
+      <div class="flaw-checks">
+        <label class="check"><input type="checkbox" id="fl-cat-btn" data-card="cat" data-check="btn"> <span data-t="fl_cat_btn"></span></label>
+        <label class="check"><input type="checkbox" id="fl-cat-breathe" data-card="cat" data-check="breathe"> <span data-t="fl_cat_breathe"></span></label>
+        <label class="check"><input type="checkbox" id="fl-cat-real" data-card="cat" data-check="real"> <span data-t="fl_cat_real"></span></label>
+        <label class="check"><input type="checkbox" id="fl-cat-trials" data-card="cat" data-check="trials"> <span data-t="fl_cat_trials"></span></label>
+      </div>
+      <textarea id="fl-cat-text" class="flaw-text" rows="2" maxlength="4000" data-card="cat" data-tph="fl_ph"></textarea>
+      <p id="fl-cat-st" class="save-st" aria-live="polite"></p>
+    </div>
+  </article>
+</main>
+
+<section class="bottom">
+  <div class="panel log-panel">
+    <h2 data-t="log_h"></h2>
+    <ol id="log-list" class="log"></ol>
+    <p id="log-empty" class="note" data-t="log_empty"></p>
+  </div>
+  <div class="panel copy-panel">
+    <h2 data-t="copy_h"></h2>
+    <p class="note" data-t="copy_note"></p>
+    <p class="note" data-t="copy_what"></p>
+    <div class="ctrls"><button type="button" id="copy-btn" class="btn btn-strong" data-t="copy_btn"></button></div>
+    <p id="copy-msg" class="state" aria-live="polite"></p>
+    <label for="copy-box" id="copy-box-label" class="note" data-t="copy_box_label" hidden></label>
+    <textarea id="copy-box" class="copy-box" rows="10" readonly hidden></textarea>
+  </div>
+</section>
+
+</div>
+<script src="/product/static/p_core.js"></script>
+<script src="/product/static/p_audio.js"></script>
+<script src="/verify/static/v_text.js"></script>
+<script src="/verify/static/v_core.js"></script>
+<script src="/verify/static/v_ui.js"></script>
+<script src="/verify/static/v_deck.js"></script>
+</body>
+</html>
