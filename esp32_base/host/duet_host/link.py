@@ -71,8 +71,6 @@ class SerialTransport:
     kind = "board"
 
     def __init__(self, port: str):
-        import termios
-
         import serial
         s = serial.Serial()
         s.port = port
@@ -81,15 +79,24 @@ class SerialTransport:
         s.write_timeout = 0.5
         s.dsrdtr = False
         s.rtscts = False
-        s._update_dtr_state = lambda: None   # instance attributes shadow the class methods open() calls,
-        s._update_rts_state = lambda: None   # so pyserial neither raises nor lowers DTR/RTS
-        s.open()
-        try:
-            attrs = termios.tcgetattr(s.fd)
-            attrs[2] &= ~termios.HUPCL       # do not drop the lines on close either
-            termios.tcsetattr(s.fd, termios.TCSANOW, attrs)
-        except termios.error:
-            pass
+        if os.name == "nt":
+            # Windows (added 2026-12-08, NOT yet tried on a Windows machine): there is no termios, and pyserial
+            # writes DTR / RTS into the port settings when it opens. Both off = both lines stay released, which is
+            # the state that does not reset an ESP32-S3 on its native USB port.
+            s.dtr = False
+            s.rts = False
+            s.open()
+        else:
+            import termios
+            s._update_dtr_state = lambda: None   # instance attributes shadow the class methods open() calls,
+            s._update_rts_state = lambda: None   # so pyserial neither raises nor lowers DTR/RTS
+            s.open()
+            try:
+                attrs = termios.tcgetattr(s.fd)
+                attrs[2] &= ~termios.HUPCL       # do not drop the lines on close either
+                termios.tcsetattr(s.fd, termios.TCSANOW, attrs)
+            except termios.error:
+                pass
         self.s = s
         self.name = port
 

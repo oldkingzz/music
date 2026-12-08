@@ -1,5 +1,12 @@
 # Duet ESP32-S3 base
 
+**To use Duet on your own computer (macOS or Windows), follow [SETUP.md](SETUP.md).** It is the version shown at
+the final demo on 2026-12-07: firmware `duet_live` 0.7.1 on the team PCB, the `/verify` panel, and the cloud
+features on Colab. One launcher does everything: `python duet.py setup`, then `python duet.py panel`.
+
+The rest of this file is the developer's description of the base system; parts of it describe earlier stages
+(for example the pin numbers of the hand-wired board). Where it differs from SETUP.md, SETUP.md is current.
+
 The base system for Duet on an ESP32-S3 (Arduino only) plus a Mac over USB: a link, a note path with a
 plug-in slot for harmony models, a clip path and a job queue on the Mac, and a local web panel.
 

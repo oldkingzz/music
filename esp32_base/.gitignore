@@ -13,3 +13,5 @@ __pycache__/
 songs/
 runs/product_*.json
 runs/product_*.log
+# The launcher makes this (python duet.py setup).
+.venv/
