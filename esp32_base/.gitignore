@@ -15,3 +15,5 @@ runs/product_*.json
 runs/product_*.log
 # The launcher makes this (python duet.py setup).
 .venv/
+# Voice recordings of the live flows (project rule: recordings are never committed).
+runs/duo/

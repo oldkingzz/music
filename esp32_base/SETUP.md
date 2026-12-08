@@ -32,16 +32,20 @@ On macOS the command may be `python3`; on Windows `py` also works. Use that word
 
 **1.2 Get the code** (branch `esp32-base` of the team repository)
 
-With git:
+With git (downloads only the folder you need, about 140 MB):
 
 ```
-git clone --depth 1 --branch esp32-base https://github.com/oldkingzz/music.git
-cd music/esp32_base
+git clone --depth 1 --filter=blob:none --sparse --branch esp32-base https://github.com/oldkingzz/music.git
+cd music
+git sparse-checkout set esp32_base
+cd esp32_base
 ```
 
 Without git: on GitHub choose the branch `esp32-base`, then Code → Download ZIP, unzip it, and open a terminal in
-the folder `esp32_base`. The download is large (more than 1 GB) because the branch also holds older experiments; you
-only use the folder `esp32_base`.
+the folder `esp32_base`. The ZIP is much larger (more than 1 GB) because the branch also holds older experiments;
+you only use the folder `esp32_base`, which is about 5 MB.
+
+Your recordings and the songs you make stay on your computer: `songs/` and `runs/duo/` are not put into git.
 
 **1.3 Install the packages** (once, about 170 MB, a few minutes)
 
@@ -254,6 +258,10 @@ Tested on macOS, with the team PCB, on 2026-12-07 and 12-08:
   needs a Unix-only module, text is forced to UTF-8, the launcher has no shell scripts), but nobody has run it on
   a Windows machine. If the board resets or does not answer when the panel connects on Windows, post the lines the
   terminal printed in the team chat.
+- `python duet.py cloud up` from a fresh copy with another Google account. The worker needs no Google Drive and
+  no extra login, and it was started many times from the developer's computer, but never from a second one.
+- The "power only" column of the button table on the PCB: it is what the firmware is written to do; on the PCB
+  only the connected case was tried.
 - The `colab` command on Windows, and Colab with a free account (the demo used a paid plan; a free account may get
   no GPU or a short session).
 - `duet.py`'s automatic connection with a real board (it was written after the demo; the same three requests were
