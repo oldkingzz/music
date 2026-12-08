@@ -163,6 +163,7 @@ class Ctx:
         self.hub = verify_board.Hub(app, self.machine, self.engine, songs_dir=lambda: product_web.songs_dir(app))
         self.hub.catalog_fn = lambda: self.catalog
         self.hub.on_recorded = self.on_recorded
+        self.hub.on_library = lambda: setattr(self, "_src_cache", (0.0, None))
         self.hub.weather_fn = self.weather
 
     def sources(self):
@@ -568,6 +569,26 @@ def handle_post(handler, app, path, query, raw):
             _refuse_or_fail(answer, None, res)
         answer["state"] = state_view(ctx)
         send_json(handler, answer)
+    elif path == "/api/verify/duo":
+        op = b.get("op")
+        if op not in ("reset", "long"):
+            raise HttpError(400, "op must be reset or long")
+        res = ctx.hub.perform([("duo", {"op": op})])
+        send_json(handler, {"ok": all(r.get("ok") for r in res) if res else False, "effects": res,
+                            "state": state_view(ctx)})
+    elif path == "/api/verify/module":
+        try:
+            m.set_module(b.get("module"))
+        except verify_state.IntentError as e:
+            raise HttpError(400, str(e))
+        send_json(handler, {"ok": True, "rev": m.rev, "state": state_view(ctx)})
+    elif path == "/api/verify/m1":
+        try:
+            fx = m.m1_set(mode=b.get("mode"), tonic=b.get("tonic"))
+        except verify_state.IntentError as e:
+            raise HttpError(400, str(e))
+        res = ctx.hub.perform(fx) if fx else []
+        send_json(handler, {"ok": True, "rev": m.rev, "effects": res, "state": state_view(ctx)})
     elif path == "/api/verify/now":
         p = b.get("position_s")
         if isinstance(p, bool) or not isinstance(p, (int, float)) or p != p or p < 0:

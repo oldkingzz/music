@@ -55,8 +55,10 @@ static const uint8_t LIVE_DEFAULT_BPM = 120;
 
 // The firmware version of sketch duet_live; the Mac simulator (board_sim --live) reports the same.
 // Real-time mode (LIVE_CTRL guard > 0, real microphone, no take): frames that must agree before a note (team: 5).
-constexpr int LIVE_FAST_SETTLE = 3;
-#define DUET_LIVE_VERSION "0.7.0"
+// 0.7.1: back to the team's 5 (80 ms). With 3 (48 ms, tried on 11-29) a sung slide reported the semitone it
+// passes through as a note of its own and the harmony jumped with it; 32 ms more delay buys steady notes.
+constexpr int LIVE_FAST_SETTLE = 5;
+#define DUET_LIVE_VERSION "0.7.1"
 // INFO cap= of this firmware (duet_protocol.h, "the board joins in"): button events, OLED text, RGB, speaker stream.
 #define DUET_LIVE_CAP "bors"
 static_assert(STREAM_FS == SY_PLAY_RATE, "the stream plays on the synth's I2S output");

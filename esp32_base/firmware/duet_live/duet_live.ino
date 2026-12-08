@@ -119,10 +119,11 @@
 #define FW_VERSION DUET_LIVE_VERSION  // "0.7.0-s1" (duet_live.h; the simulator reports the same)
 
 // ------------------------------------------------------------------ the team's wiring (the only pins used)
-// Microphone: I2S MEMS, L/R tied to GND = left slot.
-static const int MIC_PIN_BCLK = 11;  // BCLK / SCK
+// Microphone: I2S MEMS, L/R tied to GND = left slot. Pins of the team PCB (Akshaya's KiCad schematic, verified on
+// the board 2026-12-04: SCK 13, WS 12, SD 11). The earlier hand-wired board had SCK 11 and SD 13.
+static const int MIC_PIN_BCLK = 13;  // BCLK / SCK
 static const int MIC_PIN_WS = 12;    // WS
-static const int MIC_PIN_SD = 13;    // SD, data into the ESP32
+static const int MIC_PIN_SD = 11;    // SD, data into the ESP32
 // Speaker amplifier: I2S (MAX98357A or similar).
 static const int SPK_PIN_BCLK = 4;   // BCLK
 static const int SPK_PIN_LRC = 5;    // LRC / WS
@@ -134,8 +135,8 @@ static const uint32_t SPK_RATE = 22050;  // the synth's PLAY_RATE
 // counted in frames, so the I2S runs SPK_OS times faster and every frame is written SPK_OS times: 1440 frames at
 // 88200 Hz are 16 ms. The synth, the take and the Mac's stream still produce 22050 Hz and notice nothing.
 static const int SPK_OS = 4;
-// Button: the team's PIN_BUTTON, to GND, pressed = LOW.
-static const int BUTTON_PIN = 21;
+// Button: to GND, pressed = LOW. GPIO 1 on the team PCB (verified 2026-12-04); the hand-wired board used GPIO 21.
+static const int BUTTON_PIN = 1;
 
 // Status screen (0.6.0): the teammate's I2C pins and size; the addresses an SSD1306 module can have.
 static const int OLED_PIN_SDA = 8;
@@ -267,7 +268,7 @@ static void on_other_frame(const Frame& f, void*) {
 
 // ------------------------------------------------------------------ core 0: microphone
 static bool mic_begin() {
-  g_mic.setPins(MIC_PIN_BCLK, MIC_PIN_WS, -1, MIC_PIN_SD);  // the team's: i2s.setPins(11, 12, -1, 13)
+  g_mic.setPins(MIC_PIN_BCLK, MIC_PIN_WS, -1, MIC_PIN_SD);  // PCB: BCLK 13, WS 12, SD 11
   return g_mic.begin(I2S_MODE_STD, MIC_RATE, I2S_DATA_BIT_WIDTH_32BIT, I2S_SLOT_MODE_MONO, I2S_STD_SLOT_LEFT);
 }
 
@@ -288,7 +289,7 @@ static void mic_task(void*) {
       } else {
         g_mic.end();
         g_mic_err.store(true);
-        log_text("duet_live: microphone I2S begin failed (BCLK 11, WS 12, SD 13, 16 kHz, 32-bit, left slot)");
+        log_text("duet_live: microphone I2S begin failed (BCLK 13, WS 12, SD 11, 16 kHz, 32-bit, left slot)");
         lock();
         g_chain.take_mic_failed();  // a take that was recording ends with TR_MIC_FAILED
         unlock();

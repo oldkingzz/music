@@ -273,7 +273,7 @@ def main():
         need(info.get("fw") == "duet_live", f"firmware name {info.get('fw')}")
         need(info.get("mic_rate") == "16000" and info.get("spk_rate") == "22050",
              f"rates mic {info.get('mic_rate')} Hz, speaker {info.get('spk_rate')} Hz")
-        need(info.get("mic_pins") == "11/12/13" and info.get("spk_pins") == "4/5/6",
+        need(info.get("mic_pins") == ("13/12/11" if board else "11/12/13") and info.get("spk_pins") == "4/5/6",
              f"pins mic {info.get('mic_pins')} (BCLK/WS/SD), speaker {info.get('spk_pins')} (BCLK/LRC/DIN)")
         if board:
             need(int(info.get("flash", 0)) == 16 * 1024 * 1024, f"flash is 16 MB ({info.get('flash')})")

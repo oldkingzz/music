@@ -26,6 +26,7 @@ Step lists (section 4.1), derived from what the source really has:
 """
 from __future__ import annotations
 
+import os
 import collections
 import re
 import datetime as _dt
@@ -40,6 +41,12 @@ CAUSES = ("board", "page", "server")
 OUTPUTS = ("board", "mac")
 LOG_MAX = 300
 NONE_ACC = "none"
+# What a single press does in Module 1 (0.7.1). "livecloud": the board harmonises in real time while the Mac records
+# the same singing; the second press ends it and the recording goes to the cloud for the better harmony.
+M1_MODES = {"livecloud": "实时和声，唱完再送云端重做", "realtime": "实时和声", "take": "录一段再放", "cloud": "录完送云端配和声"}
+M1_GUARD = 35            # live guard: the board ignores what its microphone hears below -35 dB (its own speaker)
+PC_NAMES = ("C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B")
+DUO_ACTIVE = ("rec1", "wait2", "rec2", "processing")
 RECORDED = "recorded"
 M2_ORDER = ("piano_cello", "nodrums", "orig")
 M3_VOICES = ("orig", "voice_a", "voice_b")
@@ -294,12 +301,18 @@ class Machine:
                    "volume": M1_VOLUME_DEFAULT, "volume_board": None,
                    "can_send": False, "can_send_why": "no take yet",
                    "can_send_why_zh": "还没有录好的一段", "can_send_why_en": "no take yet", "fake_mic": None, "take_rev": 0,
-                   "board_notes": None}
+                   "board_notes": None,
+                   # 0.7.1: what a single press does with a Mac present. "realtime": the board harmonises while she
+                   # sings (live mode, guard on); "take": record, then play back with harmony (0.7.0)
+                   "mode": "livecloud", "tonic": 0, "live": False, "guard": M1_GUARD}
         self.recorded = {"exists": False, "stamp": None, "key": None, "bpm": None, "chords": [], "note": None, "note_zh": None,
                          "note_en": None,
                          "busy": False}
         self.cat = {"on": False, "weather_text": "weather: asking",
                     "weather_text_zh": "天气：正在问", "weather_text_en": "weather: asking", "weather_ok": None, "trial": None}
+        # 0.7.1: the two-take live flow (verify_duo.py). state: idle | rec1 | wait2 | rec2 | processing | ready | error
+        self.duo = {"state": "idle", "t0": None, "level": None, "stage": None, "s1_s": None, "s2_s": None,
+                    "error": None, "result": None, "solo": False}
         self.oled, self.breathe, self.rgb = ["", "", "", ""], False, {"r": 0, "g": 0, "b": 0, "mode": "off"}
         self.display_seq = 0
         self._pick_default_source()
@@ -446,6 +459,18 @@ class Machine:
             if immediate:
                 head_zh += "（立即）"
                 head_en += " (immediate)"
+            if g == "many" and os.environ.get("DUET_DUO_FIXED_S1") and self.duo["state"] != "processing":
+                # 12-07 demo: four or more presses = the one-take flow with the second fixed song (long press = the first)
+                was = self.playing
+                self._set_playing(False)
+                self.cat["on"] = False
+                if self.module == "cat":
+                    self.module = 2
+                fx += [("player", None), ("duo", {"op": "long", "pick": 1})]
+                self._bump(cause, head_zh + "：一段流程（第 2 首固定歌）的下一步" + ("，暂停播放" if was else ""),
+                           head_en + ": next step of the one-take flow (second fixed song)" + (", playback paused" if was else ""),
+                           simulated=simulated)
+                return fx
             if g == "many":
                 self._bump(cause, head_zh + "，不做任何事", head_en + ", no action", simulated=simulated)
                 return fx
@@ -460,12 +485,22 @@ class Machine:
             if g == "single":
                 return self._g_single(cause, acted, head_zh, head_en, simulated)
             if g == "long":
+                # 0.7.1: the long press drives the two-take live flow (it was the cat screen until 0.7.0)
                 was = self.playing
                 self._set_playing(False)
-                self.module, self.cat["on"] = "cat", True
-                fx += [("player", None), ("weather", None)]
-                self._bump(cause, head_zh + "：猫模式" + ("，暂停播放" if was else ""),
-                           head_en + ": cat mode" + (", playback paused" if was else ""), simulated=simulated)
+                self.cat["on"] = False
+                if self.module == "cat":
+                    self.module = 2
+                fx += [("player", None), ("duo", {"op": "long", "pick": 0})]
+                self._bump(cause, head_zh + "：两段实录的下一步" + ("，暂停播放" if was else ""),
+                           head_en + ": next step of the two-take flow" + (", playback paused" if was else ""),
+                           simulated=simulated)
+                return fx
+            if self.duo["state"] in DUO_ACTIVE:
+                self._refusal = ("两段实录进行中，现在只认长按（或网页上的 Reset）",
+                                 "the two-take flow is running: only a long press (or Reset on the page) acts now")
+                self._bump(cause, head_zh + "：" + self._refusal[0], head_en + ": " + self._refusal[1],
+                           simulated=simulated)
                 return fx
             if self.m1["state"] == "recording":
                 self.module = 1
@@ -475,6 +510,8 @@ class Machine:
                 return fx
             if self.m1["state"] == "playing":
                 fx.append(("take", {"op": "stop_playback"}))
+            if self.m1.get("live"):
+                fx.append(("live", {"op": "stop"}))       # the microphone would hear the song and harmonise it
             self.cat["on"] = False
             if g == "double":
                 fx += self._step_m2(cause, head_zh, head_en, simulated)
@@ -490,6 +527,40 @@ class Machine:
         if was:
             fx.append(("player", None))
         st = self.m1["state"]
+        if self.m1.get("mode") == "livecloud" and self.board["connected"] and (
+                self.m1.get("live") or self.duo["state"] not in DUO_ACTIVE):
+            on = bool(self.m1.get("live"))
+            fx.append(("live", {"op": "stop_send" if on else "start_rec"}))
+            key = PC_NAMES[int(self.m1.get("tonic", 0)) % 12]
+            self._bump(cause, f"{head_zh}：模块 1，" + ("实时和声结束，录音送去云端重做和声" if on else
+                                                   f"实时和声开始（{key} 大调），同时录音") + ("，暂停播放" if was else ""),
+                       f"{head_en}: Module 1, " + ("real-time harmony ends, the recording goes to the cloud" if on else
+                                                   f"real-time harmony starts (key of {key} major) and the Mac records")
+                       + (", playback paused" if was else ""), simulated=simulated)
+            return fx
+        if self.m1.get("mode") == "cloud" and self.board["connected"] and (
+                self.duo["state"] not in DUO_ACTIVE or (self.duo.get("solo") and self.duo["state"] == "rec1")):
+            rec = self.duo["state"] == "rec1"
+            fx.append(("duo", {"op": "solo"}))
+            self._bump(cause, f"{head_zh}：模块 1 事后和声，" + ("停，送去云端配和声" if rec else "开始录（唱完再按一下）")
+                       + ("，暂停播放" if was else ""),
+                       f"{head_en}: Module 1 harmony afterwards, " + ("stop, generating" if rec else "recording (press once more when done)")
+                       + (", playback paused" if was else ""), simulated=simulated)
+            return fx
+        if self.duo["state"] in DUO_ACTIVE:
+            self._refusal = ("两段实录进行中，现在只认长按（或网页上的 Reset）",
+                             "the two-take flow is running: only a long press (or Reset on the page) acts now")
+            self._bump(cause, head_zh + "：" + self._refusal[0], head_en + ": " + self._refusal[1], simulated=simulated)
+            return fx
+        if self.m1.get("mode") == "realtime" and self.board["connected"]:
+            on = bool(self.m1.get("live"))
+            fx.append(("live", {"op": "stop" if on else "start"}))
+            key = PC_NAMES[int(self.m1.get("tonic", 0)) % 12]
+            self._bump(cause, f"{head_zh}：模块 1 实时和声，" + ("停" if on else f"开始（{key} 大调，你唱，板子同时唱三度）")
+                       + ("，暂停播放" if was else ""),
+                       f"{head_en}: Module 1 real-time harmony, " + ("stop" if on else f"start (key of {key} major)")
+                       + (", playback paused" if was else ""), simulated=simulated)
+            return fx
         if cause == "board" and acted:
             # the board acted by itself; what it did shows in the take state that follows (logged separately)
             zh, en = "板子自己处理（录 / 停 / 放，见下一条）", "the board acts by itself (record / stop / play: see the next line)"
@@ -567,6 +638,50 @@ class Machine:
         self._bump(cause, f"{head_zh}：模块 3，声线 → {nxt['label_zh']}{tail_zh}",
                    f"{head_en}: Module 3, voice -> {nxt['label_en']}{tail_en}", simulated=simulated)
         return [("player", None)]
+
+    def set_module(self, n):
+        """The page picks the module directly (0.7.1); the board's presses keep working on top of it."""
+        if n not in (1, 2, 3, "cat"):
+            raise IntentError("module must be 1, 2, 3 or cat")
+        with self.lock:
+            if self.duo["state"] in DUO_ACTIVE:
+                raise IntentError("the two-take flow is running; Reset it first")
+            self.module, self.cat["on"] = n, n == "cat"
+            if n == "cat":
+                self._set_playing(False)
+            self._bump("page", f"页面：直接选了模块 {n}", f"page: module {n} picked directly")
+
+    def m1_set(self, mode=None, tonic=None):
+        """The page's Module 1 choices (0.7.1): what a single press does, and the key of the real-time harmony."""
+        with self.lock:
+            if mode is not None:
+                if mode not in M1_MODES:
+                    raise IntentError("mode must be one of " + ", ".join(M1_MODES))
+                if self.m1.get("live") or self.m1["state"] != "idle":
+                    raise IntentError("stop Module 1 first (press once)")
+                self.m1["mode"] = mode
+            if tonic is not None:
+                if isinstance(tonic, bool) or not isinstance(tonic, int) or not 0 <= tonic <= 11:
+                    raise IntentError("tonic must be 0..11")
+                self.m1["tonic"] = tonic
+            self._bump("page", f"页面：模块 1 = {M1_MODES[self.m1['mode']]}，"
+                       f"{PC_NAMES[self.m1['tonic']]} 大调", f"page: Module 1 = {self.m1['mode']}, key of {PC_NAMES[self.m1['tonic']]} major")
+            return [("live", {"op": "retune"})] if self.m1.get("live") and tonic is not None else []
+
+    def m1_live(self, on, cause, zh, en):
+        with self.lock:
+            self.m1["live"] = bool(on)
+            self._bump(cause, zh, en)
+
+    def duo_set(self, cause, zh, en, extra=None, **kw):
+        """The two-take flow changed (verify_duo.py): new fields, one log line, the display follows."""
+        with self.lock:
+            self.duo.update(kw)
+            self._bump(cause, zh, en, extra=extra)
+
+    def duo_elapsed(self):
+        t0 = self.duo.get("t0")
+        return max(0.0, self.clock() - t0) if t0 is not None else 0.0
 
     def take_refusal(self):
         """(zh, en) of what the last gesture / intent could not do, or None (then cleared)."""
@@ -954,14 +1069,48 @@ class Machine:
         out = "board spk" if self.output == "board" else "Mac"
         m = self.module
         breathe = False
+        duo = self.duo["state"]
+        if duo in DUO_ACTIVE or duo == "error":
+            el = int(self.duo_elapsed())
+            lv = self.duo.get("level")
+            if duo in ("rec1", "rec2"):
+                lines = [f"* REC {duo[-1]}   {el // 60}:{el % 60:02d}", "song 1: the tune" if duo == "rec1" else "song 2: the voice",
+                         f"mic {lv} dB" if lv is not None else "mic --", "hold: stop"]
+                if self.duo.get("solo"):
+                    lines = [f"* REC   {el // 60}:{el % 60:02d}", "sing: harmony after", lines[2], "press: stop"]
+                if self.duo.get("solo") and self.m1.get("live"):
+                    lines = [f"M1 LIVE + REC {el // 60}:{el % 60:02d}", "sing: I add harmony", lines[2], "press: stop, redo"]
+                col = (255, 0, 0, "steady")
+            elif duo == "wait2":
+                lines = [f"S1 OK ({self.duo.get('s1_s') or 0:.0f}s)", "", "HOLD FOR S2", ""]
+                col, breathe = (255, 150, 0, "breathe"), True
+            elif duo == "processing":
+                lines = ["you + harmony" if self.duo.get("solo") else "S1 + S2 -> new", str(self.duo.get("stage") or ""), f"{el} s", ""]
+                col, breathe = (160, 0, 255, "breathe"), True
+            else:
+                lines = ["FAILED", _ascii(self.duo.get("error") or "")[:21], "hold: start over", ""]
+                col = (255, 0, 0, "breathe")
+            lines = [_ascii(x) for x in lines]
+            rgb = {"r": col[0], "g": col[1], "b": col[2], "mode": col[3], "capped": proto.rgb_capped(*col[:3])}
+            if (lines, breathe, rgb) != (self.oled, self.breathe, self.rgb):
+                self.oled, self.breathe, self.rgb = lines, breathe, rgb
+                self.display_seq += 1
+            return
         if m == 1:
             st = self.m1["state"]
             n = len(self.m1.get("notes") or [])
             l1 = {"recording": "M1 REC", "playing": "M1 PLAY"}.get(st, "M1 ready")
-            l2 = {"recording": f"{n} notes heard", "playing": "take + harmony"}.get(st, "press once: record")
+            l2 = {"recording": f"{n} notes heard", "playing": "take + harmony"}.get(
+                st, "press once: live" if self.m1.get("mode") == "realtime" else "press once: record")
+            if self.m1.get("mode") == "cloud" and st == "idle":
+                l1, l2 = "M1 harmony after", "press once: record"
+            if self.m1.get("mode") == "livecloud" and st == "idle":
+                l1, l2 = "M1 live, then cloud", "press once: sing"
             l3 = (f"take: {self.m1.get('board_notes') or n} notes" if st == "idle" and self.m1["can_send"]
                   else ("press: stop" if st != "idle" else ""))
             lines = [l1, l2, l3, ""]
+            if self.m1.get("live"):
+                lines = ["M1 LIVE", "sing: I add harmony", f"key {PC_NAMES[int(self.m1.get('tonic', 0)) % 12]} major", "press: stop"]
         elif m == 2:
             steps = m2_steps(song, r.get("timebase")) if song else []
             cur = next((s for s in steps if s["id"] == r.get("accompaniment")), None)
@@ -1061,5 +1210,6 @@ class Machine:
                         "trial": self.cat.get("trial")},
                 "oled": list(self.oled), "oled_breathe": self.breathe, "rgb": dict(self.rgb),
                 "audio": dict(self.engine),
+                "duo": dict(self.duo, elapsed_s=round(self.duo_elapsed(), 1)),
                 "log": list(reversed(self.log)),
             }

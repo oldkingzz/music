@@ -28,7 +28,7 @@ import threading
 import time
 import traceback
 
-from . import proto
+from . import proto, verify_duo
 
 BEAT_S = 1.0
 PUSH_REFRESH_S = 2.0
@@ -131,6 +131,7 @@ class Hub:
         self.ticks = 0
         self.errors = 0
         self.last_error = None
+        self.duo = verify_duo.Duo(self)              # 0.7.1: the two-take live flow
 
     # -------------------------------------------------------------------------------------------- session
     @property
@@ -198,7 +199,7 @@ class Hub:
         board_fx, out = [], []
         for e in effects:
             kind = e[0]
-            if kind in ("take", "spk_gain", "player", "take_settings"):
+            if kind in ("take", "spk_gain", "player", "take_settings", "duo", "live"):
                 board_fx.append(e)
             elif kind == "render":
                 threading.Thread(target=self._render, name="duet-verify-render", daemon=True).start()
@@ -257,6 +258,9 @@ class Hub:
             m.note_board(busy=None)
             now = time.monotonic()
             self._tick(lk, ad)                       # events first: spk levels reach the player without delay
+            if m.duo["state"] != "idle":
+                self.duo.tick(lk)                    # a running recording: collect the microphone hops
+                m.refresh_display()                  # its clock and level move by themselves
             if now - clocks["beat"] >= BEAT_S:
                 clocks["beat"] = now
                 ad.beat()
@@ -377,6 +381,10 @@ class Hub:
                     r = self._player_sync()
                 elif kind == "take_settings":
                     r = self._take_settings(lk, arg)
+                elif kind == "duo":
+                    r = self.duo.act(lk, arg)
+                elif kind == "live":
+                    r = self._live(lk, arg)
                 elif kind == "weather":
                     threading.Thread(target=self.refresh_weather, daemon=True).start()
                     r = {}
@@ -400,6 +408,37 @@ class Hub:
         d = fn(**{k: arg[k] for k in ("volume", "transpose", "tempo") if k in arg})
         self.m.note_take({"volume_board": d.get("volume")})
         return {"volume_board": d.get("volume")}
+
+    def _live(self, lk, arg):
+        """Module 1 in real time (0.7.1): the board listens and sings the harmony at once (firmware live mode with
+        the guard, so it does not follow its own speaker). A take the board began by itself on the press is dropped."""
+        app, m = self.app, self.m
+        op = arg.get("op")
+        if op == "stop_send":                                # 0.7.1: the recording made meanwhile goes to the cloud
+            r = self.duo._stop(lk)                           # (turns the microphone and the live mode off too)
+            if m.m1.get("live"):
+                m.m1_live(False, "server", "模块 1 实时和声：停了", "Module 1 real-time harmony: stopped")
+            return dict(r, live=False)
+        if op == "stop":
+            app.live_stop()
+            m.m1_live(False, "server", "模块 1 实时和声：停了", "Module 1 real-time harmony: stopped")
+            return {"live": False}
+        with app.live_lock:
+            st = app.take.get("state", 0)
+        if st == proto.TS_RECORDING:
+            app._take_ctrl(lk, proto.TK_CMD_STOP)            # the board started a take on the press: drop it
+        elif st == proto.TS_PLAYING:
+            app._take_ctrl(lk, proto.TK_CMD_STOP_PLAYBACK)
+        tonic, guard = int(m.m1.get("tonic", 0)), int(m.m1.get("guard", 35))
+        app.live_start({"fake": lk.kind == "sim", "sing": True, "volume": int(m.m1.get("volume", 20)),
+                        "plugin": "third_below", "tonic": tonic, "guard": guard})
+        m.m1_live(True, "server", f"模块 1 实时和声：开着（音量 {m.m1.get('volume', 20)}，门限 -{guard} dB）",
+                  f"Module 1 real-time harmony: on (volume {m.m1.get('volume', 20)}, guard -{guard} dB)")
+        if op == "start_rec":                                # record what she sings while the board harmonises
+            app.live["monitor"] = True
+            app._live_apply(lk, wait_hw=False)
+            self.duo.start_with_live(lk)
+        return {"live": True, "tonic": tonic, "recording": op == "start_rec"}
 
     def _take(self, lk, arg):
         app = self.app
@@ -554,6 +593,7 @@ class Hub:
         self.perform([("player", None)], wait=3.0)
 
     on_recorded = staticmethod(lambda entry, folder, stamp: None)   # set by verify_web
+    on_library = staticmethod(lambda: None)                         # set by verify_web: a library folder appeared
 
     def refresh_weather(self):
         fn = self.weather_fn

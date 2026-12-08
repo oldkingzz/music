@@ -385,7 +385,7 @@ def main():
         if not info["cap"]:
             print("  skipped: this firmware has no cap= (0.6.1 or older): nothing of 0.7.0 to check")
             return finish("no cap")
-        need(str(info.get("ver", "")).startswith("0.7.0"), f"version {info.get('ver')}")
+        need(str(info.get("ver", "")).startswith("0.7."), f"version {info.get('ver')}")
         need({"btn", "oled", "rgb"} <= info["cap"], f"capabilities {sorted(info['cap'])} include btn, oled, rgb")
         saved = link.take_ctrl(proto.TK_CMD_QUERY)       # restored at the end (part g records with volume 0)
         need(("spk" in info["cap"]) == (info["spk_fs"] is not None),

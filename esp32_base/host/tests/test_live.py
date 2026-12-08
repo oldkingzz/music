@@ -118,7 +118,7 @@ class TestLinkSimLive(unittest.TestCase):
     def test_info(self):
         info = self.link.hello()
         self.assertEqual((self.link.kind, self.link.port), ("sim", "sim-live"))
-        for k, v in (("fw", "duet_live"), ("ver", "0.7.0"), ("proto", "2"), ("live", "1"), ("mic_rate", "16000"),
+        for k, v in (("fw", "duet_live"), ("ver", "0.7.1"), ("proto", "2"), ("live", "1"), ("mic_rate", "16000"),
                      ("spk_rate", "22050"), ("mic_pins", "11/12/13"), ("spk_pins", "4/5/6"), ("sim", "1"),
                      ("oled", "0")):
             self.assertEqual(info.get(k), v, k)
